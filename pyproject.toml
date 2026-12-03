@@ -1,0 +1,71 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cnki-mcp"
+version = "0.1.0"
+description = "CNKI (China National Knowledge Infrastructure) MCP Server: exact journal navigation, login-free RSS/OPML feeds, issue TOC traversal, literature search, batch GB/T 7714 citation export, and adaptive campus/CARSI PDF download"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "yhong91" }]
+requires-python = ">=3.11"
+keywords = ["cnki", "mcp", "academic", "bibliography", "rss", "opml", "playwright"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+dependencies = [
+    "mcp>=1.0.0,<2.0.0",
+    "playwright>=1.40.0",
+    "beautifulsoup4>=4.12.0",
+    "lxml>=5.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/yhong91/cnki-mcp"
+Repository = "https://github.com/yhong91/cnki-mcp"
+Issues = "https://github.com/yhong91/cnki-mcp/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.8",
+]
+
+[project.scripts]
+cnki-mcp = "cnki_mcp.server:run"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cnki_mcp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PERF", "ISC", "PYI"]
+ignore = [
+    "E501",    # Long Chinese strings / CNKI URLs / HTML fixtures
+    "RUF001",  # Ambiguous full-width Chinese punctuation in strings
+    "RUF002",  # Ambiguous full-width Chinese punctuation in docstrings
+    "RUF003",  # Ambiguous full-width Chinese punctuation in comments
+    "SIM105",  # Explicit try/except/pass around async cleanup is clearer in Playwright code
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["cnki_mcp"]
+combine-as-imports = true

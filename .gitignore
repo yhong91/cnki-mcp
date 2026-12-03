@@ -1,0 +1,17 @@
+.venv/
+downloads/
+*cookies*.json
+*state*.json
+*profile*/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+.DS_Store
+.coverage
+.env
+.env.*
