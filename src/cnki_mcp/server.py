@@ -1,6 +1,6 @@
 """CNKI MCP Server 入口、工具 Schema 定义与 CLI 命令封装。
 
-提供 13 个知网（CNKI）学术服务工具：
+提供 14 个知网（CNKI）学术服务工具：
 - 期刊导航、期次目录与 RSS 订阅工具：
   1. cnki_journal_search: 按刊名/ISSN/CN/主办单位检索期刊（支持精确防串刊）
   2. cnki_journal_detail: 获取期刊详情、永久期刊主页（permanent_url）、官方免登录 RSS 2.0 订阅源（rss_url）、核心收录标签、影响因子与全部可用年期列表
@@ -14,9 +14,10 @@
   9. cnki_search_with_abstracts: 文献检索并批量附带摘要关键词/GB/T 7714 引文或完整引文网络
   10. cnki_get_citations: 获取论文参考文献与引证文献网络
   11. cnki_download: 下载论文全文 PDF
-  12. cnki_export_citations: 批量导出文献 GB/T 7714 国标参考文献文本、EndNote 题录及结构化元数据
+  12. cnki_export_citations: 批量导出文献 GB/T 7714 国标参考文献文本、EndNote、标准 RIS 题录及结构化元数据
+  13. cnki_save_to_library: 批量推送知网文献及可选本地 PDF 至 Zotero（本地 Connector API）或 Agentero（CLI）
 - 网络与认证状态诊断工具：
-  13. cnki_status: 查看知网视角下的当前网络出口、校园网 IP 机构权限与登录会话状态
+  14. cnki_status: 查看知网视角下的当前网络出口、校园网 IP 机构权限与登录会话状态
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ from .papers import (
     export_citations,
     get_article_citations,
     get_article_detail,
+    save_to_library,
     search_papers,
     search_papers_with_abstracts,
     search_professional,
@@ -81,7 +83,7 @@ def _json_text(payload: Any) -> list[TextContent]:
 
 @app.list_tools()
 async def list_tools() -> list[Tool]:
-    """Return all 13 registered CNKI MCP tools."""
+    """Return all 14 registered CNKI MCP tools."""
     return [
         Tool(
             name="cnki_journal_search",
@@ -271,6 +273,13 @@ async def list_tools() -> list[Tool]:
                         "type": "integer",
                         "description": "最低被引频次筛选（对应 CF >= N）",
                     },
+                    "doc_type": {
+                        "type": "string",
+                        "description": (
+                            "按文献类型筛选，可选：学术期刊、学位论文、博士、硕士、会议、报纸、图书、专利、标准、年鉴"
+                            "（支持英文别名如 journal/thesis/phd/master/conference）"
+                        ),
+                    },
                     "source_categories": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -318,6 +327,12 @@ async def list_tools() -> list[Tool]:
                     "expression": {
                         "type": "string",
                         "description": "CNKI 专业检索表达式",
+                    },
+                    "doc_type": {
+                        "type": "string",
+                        "description": (
+                            "按文献类型筛选，可选：学术期刊、学位论文、博士、硕士、会议、报纸、图书、专利、标准、年鉴"
+                        ),
                     },
                     "source_categories": {
                         "type": "array",
@@ -447,6 +462,12 @@ async def list_tools() -> list[Tool]:
                         "type": "integer",
                         "description": "最低被引频次筛选（对应 CF >= N）",
                     },
+                    "doc_type": {
+                        "type": "string",
+                        "description": (
+                            "按文献类型筛选，可选：学术期刊、学位论文、博士、硕士、会议、报纸、图书、专利、标准、年鉴"
+                        ),
+                    },
                     "source_categories": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -525,8 +546,8 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="cnki_export_citations",
             description=(
-                "批量导出知网文献的标准引文格式（GB/T 7714 国标参考文献文本、EndNote 题录及结构化元数据）。"
-                "支持传入 cnki_search 返回的 export_ids 列表（极速无需打开详情页）或文章详情页 urls 列表。"
+                "批量导出知网文献的标准引文格式（GB/T 7714 国标参考文献文本、EndNote 题录、标准 RIS 文本及结构化元数据）。"
+                "支持传入 cnki_search 返回的 export_ids 列表（极速无需打开详情页）或文章详情页 urls 列表，可选保存为本地 .ris 文件。"
             ),
             inputSchema={
                 "type": "object",
@@ -541,7 +562,53 @@ async def list_tools() -> list[Tool]:
                         "items": {"type": "string"},
                         "description": "知网论文详情页 URL 列表（未提供 export_ids 时可自动从详情页提取导出标识）",
                     },
+                    "output_path": {
+                        "type": "string",
+                        "description": "可选，将标准 RIS 题录保存为本地文件的路径（如 './cnki.ris'）",
+                    },
                 },
+            },
+        ),
+        Tool(
+            name="cnki_save_to_library",
+            description=(
+                "将知网文献批量保存到本机文献管理工具：支持 Zotero（通过本地 Connector API 推送至当前选中分类，支持附带本地 PDF）"
+                "与 Agentero（通过 agentero CLI 批量导入 RIS 题录及可选本地 PDF 到指定 Vault）。"
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "enum": ["zotero", "agentero"],
+                        "description": "目标文献库：zotero（Zotero 桌面端本地 Connector API）或 agentero（Agentero CLI）",
+                    },
+                    "export_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "cnki_search 返回的 export_id 列表（极速批量入库，无需逐篇打开详情页）",
+                    },
+                    "urls": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "知网论文详情页 URL 列表",
+                    },
+                    "pdf_paths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "可选，本机已下载的 PDF 文件路径列表（Zotero 附为附件；Agentero 同步执行 PDF 入库）",
+                    },
+                    "vault": {
+                        "type": "string",
+                        "description": "仅 Agentero 适用：目标 Vault ID 或本地根目录（不传则使用默认 Vault 或 CNKI_AGENTERO_VAULT）",
+                    },
+                    "into": {
+                        "type": "string",
+                        "default": "papers",
+                        "description": "仅 Agentero 适用：目标论文父目录，默认 'papers'",
+                    },
+                },
+                "required": ["target"],
             },
         ),
         Tool(
@@ -667,6 +734,7 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             min_citations=args.get("min_citations"),
             field=str(args.get("field") or "SU"),
             max_results=int(args.get("max_results", 20)),
+            doc_type=str(args.get("doc_type") or ""),
             source_categories=args.get("source_categories"),
             sort_by=str(args.get("sort_by") or ""),
             page=int(args.get("page", 1)),
@@ -685,6 +753,7 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             browser,
             expression=expression,
             max_results=int(args.get("max_results", 20)),
+            doc_type=str(args.get("doc_type") or ""),
             source_categories=args.get("source_categories"),
             sort_by=str(args.get("sort_by") or ""),
             page=int(args.get("page", 1)),
@@ -721,6 +790,7 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             min_citations=args.get("min_citations"),
             field=str(args.get("field") or "SU"),
             max_results=int(args.get("max_results", 10)),
+            doc_type=str(args.get("doc_type") or ""),
             source_categories=args.get("source_categories"),
             sort_by=str(args.get("sort_by") or ""),
             page=int(args.get("page", 1)),
@@ -767,11 +837,64 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "tool": name,
                 "message": "参数 export_ids 与 urls 至少需提供一个非空列表",
             }
+        raw_output_path = args.get("output_path")
+        output_path = (
+            str(raw_output_path).strip()
+            if raw_output_path is not None and str(raw_output_path).strip()
+            else None
+        )
         browser = await get_browser()
         return await export_citations(
             browser,
             export_ids=export_ids or None,
             urls=urls or None,
+            output_path=output_path,
+        )
+
+    if name == "cnki_save_to_library":
+        target = str(args.get("target") or "").strip().lower()
+        if target not in ("zotero", "agentero"):
+            return {
+                "error": "invalid_arguments",
+                "tool": name,
+                "message": "参数 target 必须为 'zotero' 或 'agentero'",
+            }
+        raw_export_ids = args.get("export_ids")
+        raw_urls = args.get("urls")
+        raw_pdf_paths = args.get("pdf_paths")
+        for field_name, val in (
+            ("export_ids", raw_export_ids),
+            ("urls", raw_urls),
+            ("pdf_paths", raw_pdf_paths),
+        ):
+            if val is not None and not isinstance(val, list):
+                return {
+                    "error": "invalid_arguments",
+                    "tool": name,
+                    "message": f"参数 {field_name} 必须为字符串列表",
+                }
+        export_ids = [str(item).strip() for item in (raw_export_ids or []) if str(item).strip()]
+        urls = [str(item).strip() for item in (raw_urls or []) if str(item).strip()]
+        pdf_paths = [str(item).strip() for item in (raw_pdf_paths or []) if str(item).strip()]
+        if not export_ids and not urls and not pdf_paths:
+            return {
+                "error": "invalid_arguments",
+                "tool": name,
+                "message": "参数 export_ids、urls 与 pdf_paths 至少需提供一个非空列表",
+            }
+        raw_vault = args.get("vault")
+        vault = str(raw_vault).strip() if raw_vault is not None and str(raw_vault).strip() else None
+        raw_into = args.get("into")
+        into = str(raw_into).strip() if raw_into is not None and str(raw_into).strip() else "papers"
+        browser = await get_browser() if (export_ids or urls) else None
+        return await save_to_library(
+            browser,
+            target=target,
+            export_ids=export_ids or None,
+            urls=urls or None,
+            pdf_paths=pdf_paths or None,
+            vault=vault,
+            into=into,
         )
 
     return {

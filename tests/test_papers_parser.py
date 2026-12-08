@@ -1416,6 +1416,22 @@ def test_normalize_source_categories() -> None:
     assert normalize_source_categories(["自定义类别", "自定义类别"]) == [("自定义类别", "")]
 
 
+def test_normalize_doc_type() -> None:
+    from cnki_mcp.papers import normalize_doc_type
+
+    assert normalize_doc_type("") is None
+    assert normalize_doc_type(None) is None
+    assert normalize_doc_type("journal") == ("学术期刊", "YSTT4HG0")
+    assert normalize_doc_type("期刊") == ("学术期刊", "YSTT4HG0")
+    assert normalize_doc_type("学位论文") == ("学位论文", "LSTPFY1C")
+    assert normalize_doc_type("phd") == ("博士", "RMJLXHZ3")
+    assert normalize_doc_type("硕士论文") == ("硕士", "JQIRZIYA")
+    assert normalize_doc_type("conference") == ("会议", "JUP3MUPD")
+
+    with pytest.raises(ValueError, match="不支持的文献类型"):
+        normalize_doc_type("INVALID_DOC")
+
+
 def test_normalize_sort_by() -> None:
     from cnki_mcp.papers import normalize_sort_by
 
@@ -1482,6 +1498,7 @@ async def test_search_papers_explicit_fields_categories_sort_and_pagination() ->
         return_value=(
             html_with_pager,
             [],
+            "学术期刊",
             ["CSSCI", "北大核心"],
             "CF",
             {"total_hits": 8857, "current_page": 2, "page_count": 300},
@@ -1497,6 +1514,7 @@ async def test_search_papers_explicit_fields_categories_sort_and_pagination() ->
             corresponding_author="李四",
             classification="G434",
             min_citations=20,
+            doc_type="journal",
             source_categories=["CSSCI", "北大核心"],
             sort_by="被引",
             page=2,
@@ -1507,6 +1525,7 @@ async def test_search_papers_explicit_fields_categories_sort_and_pagination() ->
     assert "RP = '李四'" in res["expression"]
     assert "CLC %= 'G434'" in res["expression"]
     assert "CF >= 20" in res["expression"]
+    assert res["doc_type"] == "学术期刊"
     assert res["source_categories"] == ["CSSCI", "北大核心"]
     assert res["sort_by"] == "CF"
     assert res["total_hits"] == 8857
@@ -1516,11 +1535,16 @@ async def test_search_papers_explicit_fields_categories_sort_and_pagination() ->
     assert res["total_results"] == res["count"] == 6
 
     _, kwargs = fake_exec.await_args
+    assert kwargs["doc_type"] == ("学术期刊", "YSTT4HG0")
     assert kwargs["source_categories"] == [("CSSCI", "P0209"), ("北大核心", "P01")]
     assert kwargs["sort_by"] == "CF"
     assert kwargs["page"] == 2
 
-    # 非法排序值应返回结构化错误且不触发浏览器检索
+    # 非法文献类型与排序值应返回结构化错误且不触发浏览器检索
+    bad_doc = await search_papers(mock_browser, query="人工智能", doc_type="UNKNOWN")
+    assert bad_doc["error"] == "invalid_doc_type"
+    assert bad_doc["count"] == 0
+
     bad_sort = await search_papers(mock_browser, query="人工智能", sort_by="WRONG")
     assert bad_sort["error"] == "invalid_sort_by"
     assert bad_sort["count"] == 0

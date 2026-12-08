@@ -12,7 +12,7 @@ Beyond full literature search, professional search expressions, article details,
 
 It also features an **adaptive three-stage authentication workflow** (silent campus IP auto-reauthentication -> on-demand off-campus CARSI institutional SSO popup with optional institution auto-selection -> dismissal cooldown), **automatic CAPTCHA popup recovery**, **`0600` `storage_state` persistence**, **dynamic real Chrome User-Agent alignment**, and a **`cnki_status` network/auth diagnostic tool**.
 
-## Features (13 MCP Tools)
+## Features (14 MCP Tools)
 
 ### Journal Navigation, Issue TOC & RSS / OPML Feeds
 
@@ -27,12 +27,13 @@ It also features an **adaptive three-stage authentication workflow** (silent cam
 
 | Tool | Description |
 | --- | --- |
-| `cnki_search` | Search academic papers with natural-language modifiers (`作者:`, `关键词:`, `单位:`, `基金:`, `来源:`, `篇名:`, `摘要:`, year ranges) or structured filters (`author`, `first_author`, `corresponding_author`, `organization`, `keyword`, `source` + `exact_source=True`, `fund`, `classification`, `min_citations`), sidebar `source_categories` (`北大核心`, `CSSCI`, `CSCD`, `SCI`, `EI`, `AMI`, `WJCI`), `sort_by` (`FFD`/`PT`/`CF`/`DFR`/`ZH`), explicit `page` navigation, and pagination metadata (`total_hits`, `page`, `page_count`, `truncated`) plus `export_id`. |
-| `cnki_professional_search` | Run raw CNKI expert/professional query expressions (using unquoted integer years, e.g., `SU %= '人工智能' AND LY = '教育研究' AND YE BETWEEN (2020, 2025)`), with optional `source_categories`, `sort_by`, `page`, and full pagination metadata (`total_hits`, `page`, `page_count`, `truncated`). |
+| `cnki_search` | Search academic papers with natural-language modifiers (`作者:`, `关键词:`, `单位:`, `基金:`, `来源:`, `篇名:`, `摘要:`, year ranges) or structured filters (`author`, `first_author`, `corresponding_author`, `organization`, `keyword`, `source` + `exact_source=True`, `fund`, `classification`, `min_citations`), document type (`doc_type`: `学术期刊`, `学位论文`, `博士`, `硕士`, `会议`, `报纸`, etc.), sidebar `source_categories` (`北大核心`, `CSSCI`, `CSCD`, `SCI`, `EI`, `AMI`, `WJCI`), `sort_by` (`FFD`/`PT`/`CF`/`DFR`/`ZH`), explicit `page` navigation, and pagination metadata (`total_hits`, `page`, `page_count`, `truncated`) plus `export_id`. |
+| `cnki_professional_search` | Run raw CNKI expert/professional query expressions (using unquoted integer years, e.g., `SU %= '人工智能' AND LY = '教育研究' AND YE BETWEEN (2020, 2025)`), with optional `doc_type`, `source_categories`, `sort_by`, `page`, and full pagination metadata (`total_hits`, `page`, `page_count`, `truncated`). |
 | `cnki_syntax_guide` | Return the complete CNKI professional search syntax guide (field codes, operators, proximity operators, and examples) with zero browser overhead. |
 | `cnki_get_article` | Fetch detailed paper metadata (non-expiring KCMS `permanent_url`, volume/issue/pages, `GB/T 7714` citation, plus Master/PhD thesis `advisor`, `degree`, `university`, and `major`); optionally includes citation networks. |
-| `cnki_search_with_abstracts` | Batch-search and enrich papers (supports all `cnki_search` filters, `source_categories`, `sort_by`, and `page`): `mode="basic"` (default) uses CNKI's `GetExport` API for fast full abstracts, keywords, and `GB/T 7714` citations; `mode="full"` also extracts reference/citation networks. |
-| `cnki_export_citations` | Batch-export `GB/T 7714` citations, EndNote records, and structured metadata from `export_ids` (fast, no detail-page visits) or article `urls`. |
+| `cnki_search_with_abstracts` | Batch-search and enrich papers (supports all `cnki_search` filters, `doc_type`, `source_categories`, `sort_by`, and `page`): `mode="basic"` (default) uses CNKI's `GetExport` API for fast full abstracts, keywords, and `GB/T 7714` citations; `mode="full"` also extracts reference/citation networks. |
+| `cnki_export_citations` | Batch-export `GB/T 7714` citations, EndNote, standard RIS (`ris`, optionally saved via `output_path`), and structured metadata from `export_ids` (fast, no detail-page visits) or article `urls`. |
+| `cnki_save_to_library` | Batch-import CNKI papers (and optional local PDFs) directly into **Zotero** (via local Zotero Connector API) or **Agentero** (via `agentero paper import bib/pdf` CLI). |
 | `cnki_get_citations` | Extract reference, citation, co-reference, and secondary reference/citation networks plus counts. |
 | `cnki_download` | Download full-text PDFs (silent headless download on campus/campus-VPN; automatic CARSI SSO popup and resume off-campus). |
 
@@ -116,6 +117,9 @@ cnki-mcp
 | `CNKI_AUTH_COOLDOWN` | `120` | Cooldown in seconds after closing/cancelling a login popup (`0` disables) |
 | `CNKI_CARSI_ORG` | *(empty)* | Optional university name on `fsso.cnki.net` to auto-select (e.g., `北京大学`) |
 | `CNKI_DOWNLOAD_DIR` | `./downloads` | Directory for downloaded PDFs and TOC files (recommended to set an explicit path such as `~/Downloads/cnki`) |
+| `CNKI_ZOTERO_API_URL` | `http://127.0.0.1:23119/connector` | Local Zotero Connector API base URL used by `cnki_save_to_library(target="zotero")` |
+| `CNKI_AGENTERO_BIN` | `agentero` (PATH) | Optional path to the `agentero` CLI executable used by `cnki_save_to_library(target="agentero")` |
+| `CNKI_AGENTERO_VAULT` | *(default vault)* | Optional default Agentero vault ID or local root directory |
 
 ## MCP Client Configuration
 

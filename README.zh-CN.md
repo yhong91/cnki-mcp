@@ -12,7 +12,7 @@
 
 同时内置 **校园网零配置静默直通（含过期会话后台静默 IP 重签）+ 校外按需自动唤起高校 CARSI 登录（支持默认高校直达）+ 滑块/点选验证自动弹窗待命 + 完整 `storage_state`（含 `localStorage`）持久化 + 动态真实 Chrome UA 对齐 + 知网视角网络诊断工具 `cnki_status`**。
 
-## 功能一览（13 个 MCP 工具）
+## 功能一览（14 个 MCP 工具）
 
 ### 期刊导航、期次目录与 RSS / OPML 订阅
 
@@ -27,12 +27,13 @@
 
 | 工具名 | 说明 |
 | --- | --- |
-| `cnki_search` | 学术文献检索（支持自然语言与结构化筛选：`author`、`first_author`、`corresponding_author`、`organization`、`keyword`、`source` + `exact_source` 精确刊名、`fund`、`classification` 中图分类号、`min_citations` 最低被引，以及侧边栏 `source_categories` 来源类别、排序 `sort_by`、显式翻页 `page` 与完整分页元数据 `total_hits`/`page_count`/`truncated` 和 `export_id`） |
-| `cnki_professional_search` | 使用知网专业检索语法表达式检索文献（年份使用无引号数值，如 `YE BETWEEN (2020, 2025)`），同样支持 `source_categories`、`sort_by`、`page` 及分页元数据返回 |
+| `cnki_search` | 学术文献检索（支持自然语言与结构化筛选：`author`、`first_author`、`corresponding_author`、`organization`、`keyword`、`source` + `exact_source` 精确刊名、`fund`、`classification` 中图分类号、`min_citations` 最低被引，以及文献类型 `doc_type`、侧边栏 `source_categories` 来源类别、排序 `sort_by`、显式翻页 `page` 与完整分页元数据 `total_hits`/`page_count`/`truncated` 和 `export_id`） |
+| `cnki_professional_search` | 使用知网专业检索语法表达式检索文献（年份使用无引号数值，如 `YE BETWEEN (2020, 2025)`），同样支持 `doc_type`、`source_categories`、`sort_by`、`page` 及分页元数据返回 |
 | `cnki_syntax_guide` | 查看知网专业检索字段代码与布尔语法参考（纯本地返回，无需启动浏览器） |
 | `cnki_get_article` | 获取单篇文献详情（含不过期知网永久链接 `permanent_url`、卷期页码、`GB/T 7714` 国标引文，以及博硕士学位论文的导师 `advisor`、学位、授予学校与学科专业 `major` 等字段；可选同页提取引文） |
-| `cnki_search_with_abstracts` | 批量检索并补全文献摘要与关键词（支持与 `cnki_search` 相同的全部筛选、来源类别、排序与分页参数；`mode="basic"` 通过知网 `GetExport` 批量导出接口秒级补全完整摘要、关键词与 `GB/T 7714` 引文；`mode="full"` 进一步提取引文网络） |
-| `cnki_export_citations` | 批量导出 `GB/T 7714` 国标参考文献文本、EndNote 题录及结构化文献元数据（支持直接传入 `export_ids` 或详情页 `urls`） |
+| `cnki_search_with_abstracts` | 批量检索并补全文献摘要与关键词（支持与 `cnki_search` 相同的全部筛选、文献类型、来源类别、排序与分页参数；`mode="basic"` 通过知网 `GetExport` 批量导出接口秒级补全完整摘要、关键词与 `GB/T 7714` 引文；`mode="full"` 进一步提取引文网络） |
+| `cnki_export_citations` | 批量导出 `GB/T 7714` 国标参考文献文本、EndNote、标准 RIS（可选 `output_path` 保存 `.ris` 文件）及结构化文献元数据（支持直接传入 `export_ids` 或详情页 `urls`） |
+| `cnki_save_to_library` | 将知网文献及可选本地 PDF 批量入库至 **Zotero**（本地 Connector API）或 **Agentero**（`agentero paper import bib/pdf` CLI） |
 | `cnki_get_citations` | 获取论文参考文献、引证文献、共引文献网络及统计计数 |
 | `cnki_download` | 下载论文全文 PDF（校园网内静默直通，校外未登录时桌面端自动唤起高校 CARSI 登录并续传） |
 
@@ -116,6 +117,9 @@ cnki-mcp
 | `CNKI_AUTH_COOLDOWN` | `120` | 用户主动关闭/取消登录弹窗后的防连环重弹冷却秒数（`0` 表示禁用） |
 | `CNKI_CARSI_ORG` | 空 | 可选，校外打开 `fsso.cnki.net` 时自动匹配的高校名称（如 `北京大学`） |
 | `CNKI_DOWNLOAD_DIR` | `./downloads` | 论文全文与期刊原版目录文件下载保存目录（桌面客户端建议显式设为固定目录，如 `~/Downloads/cnki`） |
+| `CNKI_ZOTERO_API_URL` | `http://127.0.0.1:23119/connector` | `cnki_save_to_library(target="zotero")` 使用的 Zotero 本地 Connector API 地址 |
+| `CNKI_AGENTERO_BIN` | `agentero`（PATH） | 可选，`cnki_save_to_library(target="agentero")` 使用的 `agentero` CLI 路径 |
+| `CNKI_AGENTERO_VAULT` | *(默认 Vault)* | 可选，Agentero 默认目标 Vault ID 或本地根目录 |
 
 ## MCP 客户端配置示例
 

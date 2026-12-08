@@ -17,9 +17,11 @@ __all__ = [
     "CNKI_EXPORT_API_URL",
     "CNKI_PRO_SEARCH_URL",
     "CNKI_SIMPLE_SEARCH_URL",
+    "DOC_TYPE_CLASSIDS",
     "SORT_BY_CODES",
     "SOURCE_CATEGORY_CODES",
     "VALID_CITATION_TABS",
+    "normalize_doc_type",
     "normalize_sort_by",
     "normalize_source_categories",
     "parse_article_detail",
@@ -163,6 +165,78 @@ def normalize_sort_by(sort_by: str | None) -> str:
         return canonical
     valid = ", ".join(SORT_BY_CODES.keys())
     raise ValueError(f"不支持的排序方式 {raw!r}，可选值：{valid}")
+
+
+DOC_TYPE_CLASSIDS: dict[str, str] = {
+    "学术期刊": "YSTT4HG0",
+    "学位论文": "LSTPFY1C",
+    "博士": "RMJLXHZ3",
+    "硕士": "JQIRZIYA",
+    "会议": "JUP3MUPD",
+    "报纸": "MPMFIG1A",
+    "图书": "EMRPGLPA",
+    "专利": "VUDIXAIY",
+    "标准": "WQ0UVIAA",
+    "年鉴": "HHCPM1F8",
+}
+
+_DOC_TYPE_ALIASES: dict[str, str] = {
+    "学术期刊": "学术期刊",
+    "期刊": "学术期刊",
+    "期刊论文": "学术期刊",
+    "journal": "学术期刊",
+    "journals": "学术期刊",
+    "cjfq": "学术期刊",
+    "cjfd": "学术期刊",
+    "学位论文": "学位论文",
+    "学位": "学位论文",
+    "硕博": "学位论文",
+    "硕博论文": "学位论文",
+    "thesis": "学位论文",
+    "dissertation": "学位论文",
+    "cdmd": "学位论文",
+    "博士": "博士",
+    "博士论文": "博士",
+    "博士学位论文": "博士",
+    "phd": "博士",
+    "doctoral": "博士",
+    "cdfd": "博士",
+    "硕士": "硕士",
+    "硕士论文": "硕士",
+    "硕士学位论文": "硕士",
+    "master": "硕士",
+    "cmfd": "硕士",
+    "会议": "会议",
+    "会议论文": "会议",
+    "conference": "会议",
+    "cipd": "会议",
+    "cpfd": "会议",
+    "报纸": "报纸",
+    "newspaper": "报纸",
+    "ccnd": "报纸",
+    "图书": "图书",
+    "book": "图书",
+    "专利": "专利",
+    "patent": "专利",
+    "scpd": "专利",
+    "标准": "标准",
+    "standard": "标准",
+    "cisd": "标准",
+    "年鉴": "年鉴",
+    "almanac": "年鉴",
+}
+
+
+def normalize_doc_type(doc_type: str | None) -> tuple[str, str] | None:
+    """将文献类型参数规范化为 `(标准中文名, classid)`；空值返回 `None`。"""
+    raw = (doc_type or "").strip()
+    if not raw:
+        return None
+    canonical = _DOC_TYPE_ALIASES.get(raw.lower()) or _DOC_TYPE_ALIASES.get(raw)
+    if canonical:
+        return canonical, DOC_TYPE_CLASSIDS[canonical]
+    valid = "、".join(DOC_TYPE_CLASSIDS.keys())
+    raise ValueError(f"不支持的文献类型 {raw!r}，可选值：{valid}")
 
 
 def _parse_cnki_count_text(text: str) -> int | None:

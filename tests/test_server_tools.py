@@ -24,14 +24,15 @@ EXPECTED_TOOLS_WITH_REQUIRED: dict[str, list[str]] = {
     "cnki_get_citations": ["url"],
     "cnki_download": ["url"],
     "cnki_export_citations": [],
+    "cnki_save_to_library": ["target"],
     "cnki_status": [],
 }
 
 
 async def test_list_tools_names_and_required_fields() -> None:
-    """Verify all 13 tools are registered with exact names, descriptions, and required fields."""
+    """Verify all 14 tools are registered with exact names, descriptions, and required fields."""
     tools = await server.list_tools()
-    assert len(tools) == 13
+    assert len(tools) == 14
 
     tool_map = {t.name: t for t in tools}
     assert list(tool_map.keys()) == list(EXPECTED_TOOLS_WITH_REQUIRED.keys())
@@ -67,6 +68,7 @@ async def test_list_tools_names_and_required_fields() -> None:
         "corresponding_author",
         "classification",
         "min_citations",
+        "doc_type",
         "source_categories",
         "sort_by",
         "page",
@@ -76,6 +78,7 @@ async def test_list_tools_names_and_required_fields() -> None:
     assert search_props["page"]["default"] == 1
 
     pro_props = tool_map["cnki_professional_search"].inputSchema["properties"]
+    assert "doc_type" in pro_props
     assert "source_categories" in pro_props
     assert pro_props["sort_by"]["enum"] == ["FFD", "PT", "CF", "DFR", "ZH"]
     assert pro_props["page"]["default"] == 1
@@ -89,11 +92,18 @@ async def test_list_tools_names_and_required_fields() -> None:
         "corresponding_author",
         "classification",
         "min_citations",
+        "doc_type",
         "source_categories",
         "sort_by",
         "page",
     ):
         assert key in abs_props
+
+    save_props = tool_map["cnki_save_to_library"].inputSchema["properties"]
+    assert save_props["target"]["enum"] == ["zotero", "agentero"]
+    assert "export_ids" in save_props
+    assert "pdf_paths" in save_props
+    assert "vault" in save_props
 
     export_props = tool_map["cnki_export_citations"].inputSchema["properties"]
     assert export_props["export_ids"]["type"] == "array"
@@ -332,6 +342,7 @@ async def test_dispatch_cnki_search_with_exact_source() -> None:
                 "min_citations": 10,
                 "field": "SU",
                 "max_results": 15,
+                "doc_type": "学术期刊",
                 "source_categories": ["CSSCI", "北大核心"],
                 "sort_by": "CF",
                 "page": 2,
@@ -355,6 +366,7 @@ async def test_dispatch_cnki_search_with_exact_source() -> None:
         min_citations=10,
         field="SU",
         max_results=15,
+        doc_type="学术期刊",
         source_categories=["CSSCI", "北大核心"],
         sort_by="CF",
         page=2,
@@ -377,6 +389,7 @@ async def test_dispatch_cnki_professional_search() -> None:
             {
                 "expression": "LY = '古汉语研究'",
                 "max_results": 10,
+                "doc_type": "学位论文",
                 "source_categories": ["CSSCI"],
                 "sort_by": "DFR",
                 "page": 3,
@@ -387,6 +400,7 @@ async def test_dispatch_cnki_professional_search() -> None:
         mock_browser,
         expression="LY = '古汉语研究'",
         max_results=10,
+        doc_type="学位论文",
         source_categories=["CSSCI"],
         sort_by="DFR",
         page=3,
@@ -488,6 +502,7 @@ async def test_dispatch_cnki_search_with_abstracts() -> None:
         min_citations=None,
         field="SU",
         max_results=10,
+        doc_type="",
         source_categories=None,
         sort_by="",
         page=1,
@@ -552,18 +567,24 @@ async def test_dispatch_cnki_export_citations_export_ids_and_urls() -> None:
             {"export_ids": [" id_1 ", "id_2", "   "]},
         )
         mock_get_browser.assert_awaited_once()
-        mock_fn.assert_awaited_once_with(mock_browser, export_ids=["id_1", "id_2"], urls=None)
+        mock_fn.assert_awaited_once_with(
+            mock_browser, export_ids=["id_1", "id_2"], urls=None, output_path=None
+        )
         assert json.loads(res_ids[0].text) == expected
 
         mock_fn.reset_mock()
         res_urls = await server.call_tool(
             "cnki_export_citations",
-            {"urls": [" https://kns.cnki.net/kcms2/article/abstract?v=abc "]},
+            {
+                "urls": [" https://kns.cnki.net/kcms2/article/abstract?v=abc "],
+                "output_path": " /tmp/out.ris ",
+            },
         )
         mock_fn.assert_awaited_once_with(
             mock_browser,
             export_ids=None,
             urls=["https://kns.cnki.net/kcms2/article/abstract?v=abc"],
+            output_path="/tmp/out.ris",
         )
         assert json.loads(res_urls[0].text) == expected
 
@@ -579,8 +600,59 @@ async def test_dispatch_cnki_export_citations_export_ids_and_urls() -> None:
             mock_browser,
             export_ids=["id_1"],
             urls=["https://kns.cnki.net/kcms2/article/abstract?v=abc"],
+            output_path=None,
         )
         assert json.loads(res_both[0].text) == expected
+
+
+async def test_dispatch_cnki_save_to_library() -> None:
+    mock_browser = MagicMock(name="browser")
+    expected = {"success": True, "target": "agentero", "count": 1}
+
+    with (
+        patch.object(
+            server, "get_browser", new=AsyncMock(return_value=mock_browser)
+        ) as mock_get_browser,
+        patch.object(server, "save_to_library", new=AsyncMock(return_value=expected)) as mock_fn,
+    ):
+        res = await server.call_tool(
+            "cnki_save_to_library",
+            {
+                "target": "agentero",
+                "export_ids": ["ENC_1"],
+                "vault": "/tmp/vault",
+                "into": "papers/cnki",
+            },
+        )
+        mock_get_browser.assert_awaited_once()
+        mock_fn.assert_awaited_once_with(
+            mock_browser,
+            target="agentero",
+            export_ids=["ENC_1"],
+            urls=None,
+            pdf_paths=None,
+            vault="/tmp/vault",
+            into="papers/cnki",
+        )
+        assert json.loads(res[0].text) == expected
+
+        # PDF-only Agentero import should not launch browser
+        mock_get_browser.reset_mock()
+        mock_fn.reset_mock()
+        await server.call_tool(
+            "cnki_save_to_library",
+            {"target": "agentero", "pdf_paths": ["/tmp/a.pdf"]},
+        )
+        mock_get_browser.assert_not_awaited()
+        mock_fn.assert_awaited_once_with(
+            None,
+            target="agentero",
+            export_ids=None,
+            urls=None,
+            pdf_paths=["/tmp/a.pdf"],
+            vault=None,
+            into="papers",
+        )
 
 
 async def test_dispatch_cnki_export_citations_validation_errors() -> None:
@@ -673,10 +745,10 @@ async def test_generic_exception_and_unknown_tool_handling() -> None:
 
 
 async def test_mcp_protocol_request_handlers_validate_schema() -> None:
-    """Verify MCP Server JSON-RPC request handlers accept all 13 tools including cnki_status."""
+    """Verify MCP Server JSON-RPC request handlers accept all 14 tools including cnki_save_to_library and cnki_status."""
     list_handler = server.app.request_handlers[ListToolsRequest]
     list_result = await list_handler(ListToolsRequest(method="tools/list"))
-    assert len(list_result.root.tools) == 13
+    assert len(list_result.root.tools) == 14
 
     call_handler = server.app.request_handlers[CallToolRequest]
     mock_browser = MagicMock(name="browser")

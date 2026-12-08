@@ -18,16 +18,19 @@ from ._utils import (
     is_page_closed as _is_page_closed_safe,
 )
 from .browser import CaptchaRequiredError
+from .integrations import push_to_agentero, push_to_zotero, records_to_ris
 from .papers_parser import (
     _BADGE_RE,
     CNKI_EXPORT_API_URL,
     CNKI_PRO_SEARCH_URL,
     CNKI_SIMPLE_SEARCH_URL,
+    DOC_TYPE_CLASSIDS,
     SORT_BY_CODES,
     SOURCE_CATEGORY_CODES,
     VALID_CITATION_TABS,
     _extract_article_row,
     _normalize_source_name,
+    normalize_doc_type,
     normalize_sort_by,
     normalize_source_categories,
     parse_article_detail,
@@ -53,6 +56,7 @@ __all__ = [
     "CNKI_EXPORT_API_URL",
     "CNKI_PRO_SEARCH_URL",
     "CNKI_SIMPLE_SEARCH_URL",
+    "DOC_TYPE_CLASSIDS",
     "SORT_BY_CODES",
     "SOURCE_CATEGORY_CODES",
     "VALID_CITATION_TABS",
@@ -60,6 +64,7 @@ __all__ = [
     "export_citations",
     "get_article_citations",
     "get_article_detail",
+    "normalize_doc_type",
     "normalize_sort_by",
     "normalize_source_categories",
     "parse_article_detail",
@@ -71,6 +76,7 @@ __all__ = [
     "parse_search_pagination",
     "parse_search_results",
     "parse_similar_articles",
+    "save_to_library",
     "search_papers",
     "search_papers_with_abstracts",
     "search_professional",
@@ -151,6 +157,36 @@ async def _trigger_sidebar_groups(page: Page) -> None:
         pass
 
 
+async def _apply_doc_type(
+    browser: CNKIBrowser,
+    page: Page,
+    doc_type: tuple[str, str] | None,
+) -> str:
+    """点击知网检索结果顶部资源类型栏（`a[name='classify'][classid=...]`）切换文献类型。"""
+    if not doc_type:
+        return ""
+
+    label, classid = doc_type
+    selector = f".search-classify-menu a[name='classify'][classid='{classid}'], a[name='classify'][classid='{classid}']"
+    try:
+        loc = page.locator(selector).first
+        if await loc.count() <= 0:
+            logger.debug("Doc type %r (classid=%s) not found on result page", label, classid)
+            return ""
+        # 博士/硕士等子项位于悬停下拉菜单内，不可见时直接通过 DOM click() 触发切换
+        if await loc.is_visible(timeout=1_000):
+            await loc.click(timeout=3_000)
+        else:
+            await loc.evaluate("el => el.click()")
+        await _wait_for_search_results(browser, page)
+        return label
+    except CaptchaRequiredError:
+        raise
+    except Exception:
+        logger.debug("Failed to switch doc_type to %r (%s)", label, classid)
+        return ""
+
+
 async def _ensure_sidebar_group_open(page: Page, group_id: str) -> None:
     """确保指定侧边栏分组（如 `LYBSM`）处于展开且选项已加载完成的状态，避免重复点击导致折叠或过早读取空列表。"""
     item_selector = (
@@ -223,9 +259,16 @@ async def _apply_source_categories(
                 if await loc.count() <= 0:
                     continue
                 if await loc.is_visible(timeout=1_500):
-                    await loc.click(timeout=3_000)
+                    with suppress(Exception):
+                        await loc.scroll_into_view_if_needed(timeout=2_000)
+                    try:
+                        await loc.click(timeout=3_000)
+                    except CaptchaRequiredError:
+                        raise
+                    except Exception:
+                        await loc.evaluate("el => el.click()")
                 else:
-                    await loc.click(force=True, timeout=3_000)
+                    await loc.evaluate("el => el.click()")
                 await _wait_for_search_results(browser, page)
                 applied.append(label)
                 clicked = True
@@ -560,11 +603,12 @@ async def _execute_professional_search(
     expression: str,
     max_results: int = 20,
     exact_source: str | None = None,
+    doc_type: tuple[str, str] | None = None,
     source_categories: list[tuple[str, str]] | None = None,
     sort_by: str = "",
     page: int = 1,
-) -> tuple[str, list[dict], list[str], str, dict[str, int | None], bool]:
-    """在独立 Page 会话中执行专业检索，捕获侧边栏分组并处理来源类别筛选、排序与翻页。"""
+) -> tuple[str, list[dict], str, list[str], str, dict[str, int | None], bool]:
+    """在独立 Page 会话中执行专业检索，捕获侧边栏分组并处理文献类型、来源类别筛选、排序与翻页。"""
     sidebar_fragments: list[str] = []
 
     async with browser.page_session() as browser_page:
@@ -590,6 +634,14 @@ async def _execute_professional_search(
             await _fill_professional_expression(browser_page, expression)
             await _submit_search(browser_page)
             await _wait_for_search_results(browser, browser_page)
+
+            applied_doc_type = ""
+            if doc_type:
+                applied_doc_type = await _apply_doc_type(browser, browser_page, doc_type)
+                if applied_doc_type:
+                    sidebar_fragments.clear()
+                    await browser_page.wait_for_timeout(800)
+
             await _trigger_sidebar_groups(browser_page)
 
             applied_categories = (
@@ -607,7 +659,15 @@ async def _execute_professional_search(
                 start_page=page,
             )
             sidebar = _merge_sidebar_groups(sidebar_fragments)
-            return merged_html, sidebar, applied_categories, applied_sort, pagination, truncated
+            return (
+                merged_html,
+                sidebar,
+                applied_doc_type,
+                applied_categories,
+                applied_sort,
+                pagination,
+                truncated,
+            )
         finally:
             browser_page.remove_listener("response", on_response)
 
@@ -617,11 +677,12 @@ async def _execute_simple_search(
     query: str,
     field: str = "SU",
     max_results: int = 20,
+    doc_type: tuple[str, str] | None = None,
     source_categories: list[tuple[str, str]] | None = None,
     sort_by: str = "",
     page: int = 1,
-) -> tuple[str, list[dict], list[str], str, dict[str, int | None], bool]:
-    """在独立 Page 会话中执行一框式检索，捕获侧边栏分组并处理来源类别筛选、排序与翻页。"""
+) -> tuple[str, list[dict], str, list[str], str, dict[str, int | None], bool]:
+    """在独立 Page 会话中执行一框式检索，捕获侧边栏分组并处理文献类型、来源类别筛选、排序与翻页。"""
     sidebar_fragments: list[str] = []
 
     async with browser.page_session() as browser_page:
@@ -644,6 +705,14 @@ async def _execute_simple_search(
             await _fill_simple_input(browser_page, query)
             await _submit_search(browser_page)
             await _wait_for_search_results(browser, browser_page)
+
+            applied_doc_type = ""
+            if doc_type:
+                applied_doc_type = await _apply_doc_type(browser, browser_page, doc_type)
+                if applied_doc_type:
+                    sidebar_fragments.clear()
+                    await browser_page.wait_for_timeout(800)
+
             await _trigger_sidebar_groups(browser_page)
 
             applied_categories = (
@@ -660,7 +729,15 @@ async def _execute_simple_search(
                 start_page=page,
             )
             sidebar = _merge_sidebar_groups(sidebar_fragments)
-            return merged_html, sidebar, applied_categories, applied_sort, pagination, truncated
+            return (
+                merged_html,
+                sidebar,
+                applied_doc_type,
+                applied_categories,
+                applied_sort,
+                pagination,
+                truncated,
+            )
         finally:
             browser_page.remove_listener("response", on_response)
 
@@ -819,6 +896,7 @@ async def search_papers(
     min_citations: int | None = None,
     field: str = "SU",
     max_results: int = 20,
+    doc_type: str = "",
     source_categories: list[str] | str | None = None,
     sort_by: str = "",
     page: int = 1,
@@ -827,14 +905,31 @@ async def search_papers(
 
     若包含结构化筛选条件、`source` 参数、或 `field == "LY"` 且 `exact_source=True`，
     自动构建专业检索表达式执行检索，并在要求精确来源时对结果的 `source` 做严格匹配过滤防串刊；
-    支持通过 `source_categories` 按侧边栏“来源类别”（如北大核心、CSSCI、CSCD、SCI、EI、AMI、WJCI）筛选，
-    支持通过 `sort_by`（`FFD`/`PT`/`CF`/`DFR`/`ZH`）排序及 `page` 指定起始页码。
+    支持通过 `doc_type`（如学术期刊、学位论文、博士、硕士、会议、报纸等）筛选文献类型，
+    通过 `source_categories` 按侧边栏“来源类别”（如北大核心、CSSCI、CSCD、SCI、EI、AMI、WJCI）筛选，
+    以及通过 `sort_by`（`FFD`/`PT`/`CF`/`DFR`/`ZH`）排序与 `page` 指定起始页码。
     """
     raw_query = query or ""
     field_upper = (field or "SU").upper()
     limit = max(1, int(max_results if max_results is not None else 20))
     target_page = max(1, int(page if page is not None else 1))
     norm_categories = normalize_source_categories(source_categories)
+    try:
+        norm_doc_type = normalize_doc_type(doc_type)
+    except ValueError as exc:
+        return {
+            "error": "invalid_doc_type",
+            "message": str(exc),
+            "expression": "",
+            "count": 0,
+            "total_results": 0,
+            "total_hits": None,
+            "page": target_page,
+            "page_count": None,
+            "truncated": False,
+            "results": [],
+            "sidebar": [],
+        }
     try:
         norm_sort = normalize_sort_by(sort_by)
     except ValueError as exc:
@@ -939,6 +1034,7 @@ async def search_papers(
         (
             html,
             sidebar,
+            applied_doc_type,
             applied_categories,
             applied_sort,
             pagination,
@@ -948,6 +1044,7 @@ async def search_papers(
             expression=expression,
             max_results=limit,
             exact_source=target_exact_source,
+            doc_type=norm_doc_type,
             source_categories=norm_categories,
             sort_by=norm_sort,
             page=target_page,
@@ -970,6 +1067,7 @@ async def search_papers(
         (
             html,
             sidebar,
+            applied_doc_type,
             applied_categories,
             applied_sort,
             pagination,
@@ -979,6 +1077,7 @@ async def search_papers(
             query=search_term,
             field=field_upper,
             max_results=limit,
+            doc_type=norm_doc_type,
             source_categories=norm_categories,
             sort_by=norm_sort,
             page=target_page,
@@ -1000,6 +1099,8 @@ async def search_papers(
     }
     if target_exact_source:
         response["exact_source"] = target_exact_source
+    if applied_doc_type:
+        response["doc_type"] = applied_doc_type
     if norm_categories:
         response["source_categories"] = applied_categories
     if applied_sort:
@@ -1011,6 +1112,7 @@ async def search_professional(
     browser: CNKIBrowser,
     expression: str,
     max_results: int = 20,
+    doc_type: str = "",
     source_categories: list[str] | str | None = None,
     sort_by: str = "",
     page: int = 1,
@@ -1035,6 +1137,22 @@ async def search_professional(
     limit = max(1, int(max_results if max_results is not None else 20))
     norm_categories = normalize_source_categories(source_categories)
     try:
+        norm_doc_type = normalize_doc_type(doc_type)
+    except ValueError as exc:
+        return {
+            "error": "invalid_doc_type",
+            "message": str(exc),
+            "expression": expr,
+            "count": 0,
+            "total_results": 0,
+            "total_hits": None,
+            "page": target_page,
+            "page_count": None,
+            "truncated": False,
+            "results": [],
+            "sidebar": [],
+        }
+    try:
         norm_sort = normalize_sort_by(sort_by)
     except ValueError as exc:
         return {
@@ -1054,6 +1172,7 @@ async def search_professional(
     (
         html,
         sidebar,
+        applied_doc_type,
         applied_categories,
         applied_sort,
         pagination,
@@ -1062,6 +1181,7 @@ async def search_professional(
         browser,
         expr,
         max_results=limit,
+        doc_type=norm_doc_type,
         source_categories=norm_categories,
         sort_by=norm_sort,
         page=target_page,
@@ -1079,6 +1199,8 @@ async def search_professional(
         "results": results,
         "sidebar": sidebar,
     }
+    if applied_doc_type:
+        response["doc_type"] = applied_doc_type
     if norm_categories:
         response["source_categories"] = applied_categories
     if applied_sort:
@@ -1106,11 +1228,13 @@ async def export_citations(
     browser: CNKIBrowser,
     export_ids: list[str] | None = None,
     urls: list[str] | None = None,
+    output_path: str | None = None,
 ) -> dict:
-    """通过知网 `dm8/API/GetExport` 接口批量导出 `GB/T 7714` 国标参考文献与 EndNote 题录。
+    """通过知网 `dm8/API/GetExport` 接口批量导出 `GB/T 7714` 国标参考文献、EndNote 与标准 RIS 题录。
 
     支持直接传入检索结果中的 `export_ids`（无需打开详情页，秒级批量返回），
-    或传入文章详情页 `urls`（自动解析详情页 `input#export-id` 后导出）。
+    或传入文章详情页 `urls`（自动解析详情页 `input#export-id` 后导出）；
+    传入 `output_path` 时将标准 RIS 文本写入目标文件。
     """
     target_ids: list[str] = [str(eid).strip() for eid in (export_ids or []) if str(eid).strip()]
 
@@ -1131,7 +1255,9 @@ async def export_citations(
             "count": 0,
             "gbt7714": [],
             "endnote": [],
+            "ris": "",
             "records": [],
+            "output_path": None,
         }
 
     all_gbt: list[str] = []
@@ -1190,12 +1316,64 @@ async def export_citations(
         for rec, gbt in zip(all_records, all_gbt, strict=True):
             rec.setdefault("gbt7714", gbt)
 
+    ris_text = records_to_ris(all_records)
+    saved_path: str | None = None
+    if output_path and str(output_path).strip():
+        out_p = Path(str(output_path).strip()).expanduser()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(ris_text, encoding="utf-8")
+        saved_path = str(out_p)
+
     return {
         "count": max(len(all_gbt), len(all_records)),
         "gbt7714": all_gbt,
         "endnote": all_endnote,
+        "ris": ris_text,
         "records": all_records,
+        "output_path": saved_path,
     }
+
+
+async def save_to_library(
+    browser: CNKIBrowser | None,
+    target: str,
+    export_ids: list[str] | None = None,
+    urls: list[str] | None = None,
+    pdf_paths: list[str] | None = None,
+    vault: str | None = None,
+    into: str = "papers",
+) -> dict:
+    """将知网文献批量导入到本机 Zotero（Connector 本地 API）或 Agentero（CLI RIS/PDF 入库）。"""
+    dest = (target or "").strip().lower()
+    if dest not in ("zotero", "agentero"):
+        return {
+            "success": False,
+            "error": "invalid_target",
+            "message": f"不支持的目标文献库 {target!r}，可选值：zotero、agentero",
+        }
+
+    records: list[dict[str, Any]] = []
+    gbt7714: list[str] = []
+    if export_ids or urls:
+        if browser is None:
+            return {
+                "success": False,
+                "target": dest,
+                "error": "browser_required",
+                "message": "导出 export_ids 或 urls 需要活动的浏览器实例",
+            }
+        exported = await export_citations(browser, export_ids=export_ids, urls=urls)
+        records = exported.get("records", [])
+        gbt7714 = exported.get("gbt7714", [])
+
+    if dest == "zotero":
+        res = await push_to_zotero(records, pdf_paths=pdf_paths)
+    else:
+        res = await push_to_agentero(records, vault=vault, into=into, pdf_paths=pdf_paths)
+
+    if gbt7714:
+        res["gbt7714"] = gbt7714
+    return res
 
 
 async def _enrich_detail_with_export(browser: CNKIBrowser, detail: dict[str, Any]) -> None:
@@ -1335,6 +1513,7 @@ async def search_papers_with_abstracts(
         "min_citations",
         "field",
         "max_results",
+        "doc_type",
         "source_categories",
         "sort_by",
         "page",
