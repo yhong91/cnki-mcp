@@ -152,20 +152,46 @@ async def _trigger_sidebar_groups(page: Page) -> None:
 
 
 async def _ensure_sidebar_group_open(page: Page, group_id: str) -> None:
-    """确保指定侧边栏分组（如 `LYBSM`）处于展开可见状态，避免重复点击导致折叠。"""
+    """确保指定侧边栏分组（如 `LYBSM`）处于展开且选项已加载完成的状态，避免重复点击导致折叠或过早读取空列表。"""
+    item_selector = (
+        f"dl[groupid='{group_id}'] dd input[type='checkbox'], dl[groupid='{group_id}'] dd li"
+    )
     try:
-        dd = page.locator(f"dl[groupid='{group_id}'] dd").first
-        if await dd.count() > 0 and await dd.is_visible(timeout=1_000):
+        items = page.locator(item_selector).first
+        if await items.count() > 0 and await items.is_visible(timeout=800):
             return
     except Exception:
         pass
+
+    dd_visible = False
     try:
-        dt = page.locator(f"dl[groupid='{group_id}'] dt.tit").first
-        if await dt.count() > 0:
-            await dt.click(timeout=3_000)
-            await page.wait_for_timeout(1_200)
+        dd = page.locator(f"dl[groupid='{group_id}'] dd").first
+        dd_visible = await dd.count() > 0 and await dd.is_visible(timeout=800)
     except Exception:
-        logger.debug("Sidebar group %r could not be expanded", group_id)
+        dd_visible = False
+
+    if not dd_visible:
+        try:
+            dt = page.locator(f"dl[groupid='{group_id}'] dt.tit").first
+            if await dt.count() > 0:
+                await dt.click(timeout=3_000)
+        except Exception:
+            logger.debug("Sidebar group %r could not be expanded", group_id)
+            return
+
+    try:
+        await page.wait_for_selector(item_selector, state="visible", timeout=5_000)
+    except Exception:
+        # 若此前已被异步逻辑折叠导致超时，补点一次标题并再次等待选项加载
+        try:
+            dd = page.locator(f"dl[groupid='{group_id}'] dd").first
+            if await dd.count() == 0 or not await dd.is_visible(timeout=500):
+                dt = page.locator(f"dl[groupid='{group_id}'] dt.tit").first
+                if await dt.count() > 0:
+                    await dt.click(timeout=3_000)
+                    await page.wait_for_selector(item_selector, state="visible", timeout=4_000)
+        except Exception:
+            logger.debug("Sidebar group %r items did not become visible in time", group_id)
 
 
 async def _apply_source_categories(
