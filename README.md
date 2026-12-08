@@ -27,11 +27,11 @@ It also features an **adaptive three-stage authentication workflow** (silent cam
 
 | Tool | Description |
 | --- | --- |
-| `cnki_search` | Search academic papers with natural-language modifiers (`作者:`, `关键词:`, `单位:`, `基金:`, `来源:`, `篇名:`, `摘要:`, year ranges) or structured filters, including `source` + `exact_source=True` exact journal filtering and `export_id` extraction. |
-| `cnki_professional_search` | Run raw CNKI expert/professional query expressions (using unquoted integer years, e.g., `SU %= '人工智能' AND LY = '教育研究' AND YE BETWEEN (2020, 2025)`). |
+| `cnki_search` | Search academic papers with natural-language modifiers (`作者:`, `关键词:`, `单位:`, `基金:`, `来源:`, `篇名:`, `摘要:`, year ranges) or structured filters (`author`, `first_author`, `corresponding_author`, `organization`, `keyword`, `source` + `exact_source=True`, `fund`, `classification`, `min_citations`), sidebar `source_categories` (`北大核心`, `CSSCI`, `CSCD`, `SCI`, `EI`, `AMI`, `WJCI`), `sort_by` (`FFD`/`PT`/`CF`/`DFR`/`ZH`), explicit `page` navigation, and pagination metadata (`total_hits`, `page`, `page_count`, `truncated`) plus `export_id`. |
+| `cnki_professional_search` | Run raw CNKI expert/professional query expressions (using unquoted integer years, e.g., `SU %= '人工智能' AND LY = '教育研究' AND YE BETWEEN (2020, 2025)`), with optional `source_categories`, `sort_by`, `page`, and full pagination metadata (`total_hits`, `page`, `page_count`, `truncated`). |
 | `cnki_syntax_guide` | Return the complete CNKI professional search syntax guide (field codes, operators, proximity operators, and examples) with zero browser overhead. |
 | `cnki_get_article` | Fetch detailed paper metadata (non-expiring KCMS `permanent_url`, volume/issue/pages, `GB/T 7714` citation, plus Master/PhD thesis `advisor`, `degree`, `university`, and `major`); optionally includes citation networks. |
-| `cnki_search_with_abstracts` | Batch-search and enrich papers: `mode="basic"` (default) uses CNKI's `GetExport` API for fast full abstracts, keywords, and `GB/T 7714` citations; `mode="full"` also extracts reference/citation networks. |
+| `cnki_search_with_abstracts` | Batch-search and enrich papers (supports all `cnki_search` filters, `source_categories`, `sort_by`, and `page`): `mode="basic"` (default) uses CNKI's `GetExport` API for fast full abstracts, keywords, and `GB/T 7714` citations; `mode="full"` also extracts reference/citation networks. |
 | `cnki_export_citations` | Batch-export `GB/T 7714` citations, EndNote records, and structured metadata from `export_ids` (fast, no detail-page visits) or article `urls`. |
 | `cnki_get_citations` | Extract reference, citation, co-reference, and secondary reference/citation networks plus counts. |
 | `cnki_download` | Download full-text PDFs (silent headless download on campus/campus-VPN; automatic CARSI SSO popup and resume off-campus). |

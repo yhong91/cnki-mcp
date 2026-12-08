@@ -1388,3 +1388,212 @@ async def test_download_pdf_silent_ip_login_before_human_popup(tmp_path: Path) -
     browser_off.try_silent_ip_login.assert_awaited_once_with(article_url)  # type: ignore[attr-defined]
     browser_off.request_human_auth.assert_awaited_once_with("login")
     assert browser_off.navigated_urls == [article_url, article_url]
+
+
+# ─────────────────────────────────────────────────────────────
+# 7. 来源类别筛选、排序、显式分页与缺失检索字段测试
+# ─────────────────────────────────────────────────────────────
+
+
+def test_normalize_source_categories() -> None:
+    from cnki_mcp.papers import normalize_source_categories
+
+    assert normalize_source_categories(None) == []
+    assert normalize_source_categories([]) == []
+    assert normalize_source_categories(["cssci", "北大核心", "南大核心", "CSCD", "P01"]) == [
+        ("CSSCI", "P0209"),
+        ("北大核心", "P01"),
+        ("CSCD", "P0210"),
+    ]
+    assert normalize_source_categories("中文核心, sci; EI，WJCI；AMI") == [
+        ("北大核心", "P01"),
+        ("SCI", "P0201"),
+        ("EI", "P0202"),
+        ("WJCI", "P12"),
+        ("AMI", "P13"),
+    ]
+    # 未知自定义标签透传且 code 为空
+    assert normalize_source_categories(["自定义类别", "自定义类别"]) == [("自定义类别", "")]
+
+
+def test_normalize_sort_by() -> None:
+    from cnki_mcp.papers import normalize_sort_by
+
+    assert normalize_sort_by("") == ""
+    assert normalize_sort_by(None) == ""
+    assert normalize_sort_by("cf") == "CF"
+    assert normalize_sort_by("被引") == "CF"
+    assert normalize_sort_by("citations") == "CF"
+    assert normalize_sort_by("发表时间") == "PT"
+    assert normalize_sort_by("downloads") == "DFR"
+    assert normalize_sort_by("相关度") == "FFD"
+    assert normalize_sort_by("综合") == "ZH"
+
+    with pytest.raises(ValueError, match="不支持的排序方式"):
+        normalize_sort_by("INVALID")
+
+
+def test_parse_search_pagination() -> None:
+    from cnki_mcp.papers import parse_search_pagination
+
+    html = """
+    <div>
+      <span class="pagerTitleCell"><span>共找到</span><em>122,483</em><span>条结果</span></span>
+      <span class="countPageMark" data-pagenum="300">3/300</span>
+    </div>
+    """
+    assert parse_search_pagination(html) == {
+        "total_hits": 122483,
+        "current_page": 3,
+        "page_count": 300,
+    }
+
+    wan_html = """
+    <div>
+      <span class="pagerTitleCell">共找到 1.41万 条结果</span>
+      <span class="countPageMark" data-pagenum="50"></span>
+    </div>
+    """
+    assert parse_search_pagination(wan_html) == {
+        "total_hits": 14100,
+        "current_page": None,
+        "page_count": 50,
+    }
+
+    assert parse_search_pagination("") == {
+        "total_hits": None,
+        "current_page": None,
+        "page_count": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_search_papers_explicit_fields_categories_sort_and_pagination() -> None:
+    from unittest.mock import MagicMock, patch
+
+    import cnki_mcp.papers as papers_mod
+
+    mock_browser = MagicMock(name="browser")
+    html_with_pager = (
+        '<span class="pagerTitleCell"><span>共找到</span><em>8,857</em><span>条结果</span></span>'
+        '<span class="countPageMark" data-pagenum="300">2/300</span>' + SAMPLE_SEARCH_HTML
+    )
+    fake_exec = AsyncMock(
+        return_value=(
+            html_with_pager,
+            [],
+            ["CSSCI", "北大核心"],
+            "CF",
+            {"total_hits": 8857, "current_page": 2, "page_count": 300},
+            False,
+        )
+    )
+
+    with patch.object(papers_mod, "_execute_professional_search", fake_exec):
+        res = await search_papers(
+            mock_browser,
+            query="人工智能",
+            first_author="张三",
+            corresponding_author="李四",
+            classification="G434",
+            min_citations=20,
+            source_categories=["CSSCI", "北大核心"],
+            sort_by="被引",
+            page=2,
+            max_results=10,
+        )
+
+    assert "FI = '张三'" in res["expression"]
+    assert "RP = '李四'" in res["expression"]
+    assert "CLC %= 'G434'" in res["expression"]
+    assert "CF >= 20" in res["expression"]
+    assert res["source_categories"] == ["CSSCI", "北大核心"]
+    assert res["sort_by"] == "CF"
+    assert res["total_hits"] == 8857
+    assert res["page"] == 2
+    assert res["page_count"] == 300
+    assert res["truncated"] is False
+    assert res["total_results"] == res["count"] == 6
+
+    _, kwargs = fake_exec.await_args
+    assert kwargs["source_categories"] == [("CSSCI", "P0209"), ("北大核心", "P01")]
+    assert kwargs["sort_by"] == "CF"
+    assert kwargs["page"] == 2
+
+    # 非法排序值应返回结构化错误且不触发浏览器检索
+    bad_sort = await search_papers(mock_browser, query="人工智能", sort_by="WRONG")
+    assert bad_sort["error"] == "invalid_sort_by"
+    assert bad_sort["count"] == 0
+
+    bad_pro = await search_professional(mock_browser, expression="SU %= 'AI'", sort_by="WRONG")
+    assert bad_pro["error"] == "invalid_sort_by"
+    assert bad_pro["count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_apply_sort_by_skips_click_when_already_active(tmp_path: Path) -> None:
+    from cnki_mcp.papers import _apply_sort_by
+
+    active_loc = _FakeLocator(visible=True, count=1, attr_class="DESC cur")
+    active_loc.click = AsyncMock()  # type: ignore[method-assign]
+    inactive_loc = _FakeLocator(visible=True, count=1, attr_class="DESC")
+    inactive_loc.click = AsyncMock()  # type: ignore[method-assign]
+
+    class _SortPage(_FakePage):
+        def __init__(self, loc: _FakeLocator) -> None:
+            super().__init__(SAMPLE_SEARCH_HTML)
+            self._sort_loc = loc
+
+        def locator(self, selector: str) -> _FakeLocator:
+            if "#orderList" in selector:
+                return self._sort_loc
+            return super().locator(selector)
+
+    active_page = _SortPage(active_loc)
+    browser = _FakeBrowser(active_page, download_dir=tmp_path)
+    assert await _apply_sort_by(browser, active_page, "PT") == "PT"  # type: ignore[arg-type]
+    active_loc.click.assert_not_awaited()
+
+    inactive_page = _SortPage(inactive_loc)
+    browser2 = _FakeBrowser(inactive_page, download_dir=tmp_path)
+    assert await _apply_sort_by(browser2, inactive_page, "CF") == "CF"  # type: ignore[arg-type]
+    inactive_loc.click.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_paginate_results_out_of_range_page_and_truncation(tmp_path: Path) -> None:
+    from cnki_mcp.papers import _paginate_results
+
+    two_page_html = (
+        '<span class="pagerTitleCell"><em>35</em></span>'
+        '<span class="countPageMark" data-pagenum="2">1/2</span>' + SAMPLE_SEARCH_HTML
+    )
+    page_oor = _FakePage(two_page_html)
+    browser_oor = _FakeBrowser(page_oor, download_dir=tmp_path)
+    html_oor, pag_oor, trunc_oor = await _paginate_results(
+        browser_oor,  # type: ignore[arg-type]
+        page_oor,  # type: ignore[arg-type]
+        max_results=20,
+        start_page=5,
+    )
+    assert html_oor == ""
+    assert pag_oor == {"total_hits": 35, "current_page": 5, "page_count": 2}
+    assert trunc_oor is False
+
+    # 当请求条数大于单页返回且已达 max_pages 上限（且还有后续页）时 truncated=True
+    many_page_html = (
+        '<span class="pagerTitleCell"><em>500</em></span>'
+        '<span class="countPageMark" data-pagenum="25">1/25</span>' + SAMPLE_SEARCH_HTML
+    )
+    page_trunc = _FakePage(many_page_html)
+    browser_trunc = _FakeBrowser(page_trunc, download_dir=tmp_path)
+    # SAMPLE_SEARCH_HTML 仅有 2 条，请求 max_results=20 => base_pages=1, max_pages=1；
+    # 1 < 25 且 len(final_items)=2 < 20 => truncated=True
+    _, pag_trunc, trunc_flag = await _paginate_results(
+        browser_trunc,  # type: ignore[arg-type]
+        page_trunc,  # type: ignore[arg-type]
+        max_results=20,
+        start_page=1,
+    )
+    assert pag_trunc == {"total_hits": 500, "current_page": 1, "page_count": 25}
+    assert trunc_flag is True

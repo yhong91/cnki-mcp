@@ -226,6 +226,14 @@ async def list_tools() -> list[Tool]:
                         "type": "string",
                         "description": "按作者姓名筛选",
                     },
+                    "first_author": {
+                        "type": "string",
+                        "description": "按第一作者筛选（对应 FI 字段）",
+                    },
+                    "corresponding_author": {
+                        "type": "string",
+                        "description": "按通讯作者筛选（对应 RP 字段）",
+                    },
                     "organization": {
                         "type": "string",
                         "description": "按作者单位/机构筛选",
@@ -254,6 +262,31 @@ async def list_tools() -> list[Tool]:
                     "fund": {
                         "type": "string",
                         "description": "按基金资助项目筛选",
+                    },
+                    "classification": {
+                        "type": "string",
+                        "description": "按中图分类号筛选（对应 CLC 字段，如 'G434'、'TP391'）",
+                    },
+                    "min_citations": {
+                        "type": "integer",
+                        "description": "最低被引频次筛选（对应 CF >= N）",
+                    },
+                    "source_categories": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "按知网侧边栏“来源类别”筛选（多选为并集），可选：北大核心、CSSCI、CSCD、SCI、EI、AMI、WJCI"
+                        ),
+                    },
+                    "sort_by": {
+                        "type": "string",
+                        "enum": ["FFD", "PT", "CF", "DFR", "ZH"],
+                        "description": "排序方式：FFD（相关度）、PT（发表时间）、CF（被引）、DFR（下载）、ZH（综合）",
+                    },
+                    "page": {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "起始页码（从 1 开始，每页 20 条），默认 1",
                     },
                     "field": {
                         "type": "string",
@@ -285,6 +318,23 @@ async def list_tools() -> list[Tool]:
                     "expression": {
                         "type": "string",
                         "description": "CNKI 专业检索表达式",
+                    },
+                    "source_categories": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "按知网侧边栏“来源类别”筛选（多选为并集），可选：北大核心、CSSCI、CSCD、SCI、EI、AMI、WJCI"
+                        ),
+                    },
+                    "sort_by": {
+                        "type": "string",
+                        "enum": ["FFD", "PT", "CF", "DFR", "ZH"],
+                        "description": "排序方式：FFD（相关度）、PT（发表时间）、CF（被引）、DFR（下载）、ZH（综合）",
+                    },
+                    "page": {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "起始页码（从 1 开始，每页 20 条），默认 1",
                     },
                     "max_results": {
                         "type": "integer",
@@ -352,6 +402,14 @@ async def list_tools() -> list[Tool]:
                         "type": "string",
                         "description": "按作者姓名筛选",
                     },
+                    "first_author": {
+                        "type": "string",
+                        "description": "按第一作者筛选（对应 FI 字段）",
+                    },
+                    "corresponding_author": {
+                        "type": "string",
+                        "description": "按通讯作者筛选（对应 RP 字段）",
+                    },
                     "organization": {
                         "type": "string",
                         "description": "按作者单位/机构筛选",
@@ -380,6 +438,31 @@ async def list_tools() -> list[Tool]:
                     "fund": {
                         "type": "string",
                         "description": "按基金资助项目筛选",
+                    },
+                    "classification": {
+                        "type": "string",
+                        "description": "按中图分类号筛选（对应 CLC 字段，如 'G434'、'TP391'）",
+                    },
+                    "min_citations": {
+                        "type": "integer",
+                        "description": "最低被引频次筛选（对应 CF >= N）",
+                    },
+                    "source_categories": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "按知网侧边栏“来源类别”筛选（多选为并集），可选：北大核心、CSSCI、CSCD、SCI、EI、AMI、WJCI"
+                        ),
+                    },
+                    "sort_by": {
+                        "type": "string",
+                        "enum": ["FFD", "PT", "CF", "DFR", "ZH"],
+                        "description": "排序方式：FFD（相关度）、PT（发表时间）、CF（被引）、DFR（下载）、ZH（综合）",
+                    },
+                    "page": {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "起始页码（从 1 开始，每页 20 条），默认 1",
                     },
                     "field": {
                         "type": "string",
@@ -571,6 +654,8 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             browser,
             query=str(args.get("query") or ""),
             author=str(args.get("author") or ""),
+            first_author=str(args.get("first_author") or ""),
+            corresponding_author=str(args.get("corresponding_author") or ""),
             organization=str(args.get("organization") or ""),
             keyword=str(args.get("keyword") or ""),
             source=str(args.get("source") or ""),
@@ -578,8 +663,13 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             year_from=args.get("year_from"),
             year_to=args.get("year_to"),
             fund=str(args.get("fund") or ""),
+            classification=str(args.get("classification") or ""),
+            min_citations=args.get("min_citations"),
             field=str(args.get("field") or "SU"),
             max_results=int(args.get("max_results", 20)),
+            source_categories=args.get("source_categories"),
+            sort_by=str(args.get("sort_by") or ""),
+            page=int(args.get("page", 1)),
         )
 
     if name == "cnki_professional_search":
@@ -595,6 +685,9 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             browser,
             expression=expression,
             max_results=int(args.get("max_results", 20)),
+            source_categories=args.get("source_categories"),
+            sort_by=str(args.get("sort_by") or ""),
+            page=int(args.get("page", 1)),
         )
 
     if name == "cnki_get_article":
@@ -615,6 +708,8 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             query=str(args.get("query") or ""),
             mode=str(args.get("mode") or "basic"),
             author=str(args.get("author") or ""),
+            first_author=str(args.get("first_author") or ""),
+            corresponding_author=str(args.get("corresponding_author") or ""),
             organization=str(args.get("organization") or ""),
             keyword=str(args.get("keyword") or ""),
             source=str(args.get("source") or ""),
@@ -622,8 +717,13 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             year_from=args.get("year_from"),
             year_to=args.get("year_to"),
             fund=str(args.get("fund") or ""),
+            classification=str(args.get("classification") or ""),
+            min_citations=args.get("min_citations"),
             field=str(args.get("field") or "SU"),
             max_results=int(args.get("max_results", 10)),
+            source_categories=args.get("source_categories"),
+            sort_by=str(args.get("sort_by") or ""),
+            page=int(args.get("page", 1)),
         )
 
     if name == "cnki_get_citations":

@@ -62,11 +62,38 @@ async def test_list_tools_names_and_required_fields() -> None:
     search_props = tool_map["cnki_search"].inputSchema["properties"]
     assert "source" in search_props
     assert search_props["exact_source"]["default"] is False
+    for key in (
+        "first_author",
+        "corresponding_author",
+        "classification",
+        "min_citations",
+        "source_categories",
+        "sort_by",
+        "page",
+    ):
+        assert key in search_props
+    assert search_props["sort_by"]["enum"] == ["FFD", "PT", "CF", "DFR", "ZH"]
+    assert search_props["page"]["default"] == 1
+
+    pro_props = tool_map["cnki_professional_search"].inputSchema["properties"]
+    assert "source_categories" in pro_props
+    assert pro_props["sort_by"]["enum"] == ["FFD", "PT", "CF", "DFR", "ZH"]
+    assert pro_props["page"]["default"] == 1
 
     abs_props = tool_map["cnki_search_with_abstracts"].inputSchema["properties"]
     assert abs_props["mode"]["default"] == "basic"
     assert "source" in abs_props
     assert "exact_source" in abs_props
+    for key in (
+        "first_author",
+        "corresponding_author",
+        "classification",
+        "min_citations",
+        "source_categories",
+        "sort_by",
+        "page",
+    ):
+        assert key in abs_props
 
     export_props = tool_map["cnki_export_citations"].inputSchema["properties"]
     assert export_props["export_ids"]["type"] == "array"
@@ -292,6 +319,8 @@ async def test_dispatch_cnki_search_with_exact_source() -> None:
             {
                 "query": "汉字",
                 "author": "张三",
+                "first_author": "李一",
+                "corresponding_author": "王通",
                 "organization": "示例大学",
                 "keyword": "字形",
                 "source": "教育研究",
@@ -299,8 +328,13 @@ async def test_dispatch_cnki_search_with_exact_source() -> None:
                 "year_from": 2020,
                 "year_to": 2025,
                 "fund": "国家社科基金",
+                "classification": "G434",
+                "min_citations": 10,
                 "field": "SU",
                 "max_results": 15,
+                "source_categories": ["CSSCI", "北大核心"],
+                "sort_by": "CF",
+                "page": 2,
             },
         )
 
@@ -308,6 +342,8 @@ async def test_dispatch_cnki_search_with_exact_source() -> None:
         mock_browser,
         query="汉字",
         author="张三",
+        first_author="李一",
+        corresponding_author="王通",
         organization="示例大学",
         keyword="字形",
         source="教育研究",
@@ -315,8 +351,13 @@ async def test_dispatch_cnki_search_with_exact_source() -> None:
         year_from=2020,
         year_to=2025,
         fund="国家社科基金",
+        classification="G434",
+        min_citations=10,
         field="SU",
         max_results=15,
+        source_categories=["CSSCI", "北大核心"],
+        sort_by="CF",
+        page=2,
     )
     assert json.loads(res[0].text) == expected
 
@@ -333,10 +374,23 @@ async def test_dispatch_cnki_professional_search() -> None:
     ):
         res = await server.call_tool(
             "cnki_professional_search",
-            {"expression": "LY = '古汉语研究'", "max_results": 10},
+            {
+                "expression": "LY = '古汉语研究'",
+                "max_results": 10,
+                "source_categories": ["CSSCI"],
+                "sort_by": "DFR",
+                "page": 3,
+            },
         )
 
-    mock_fn.assert_awaited_once_with(mock_browser, expression="LY = '古汉语研究'", max_results=10)
+    mock_fn.assert_awaited_once_with(
+        mock_browser,
+        expression="LY = '古汉语研究'",
+        max_results=10,
+        source_categories=["CSSCI"],
+        sort_by="DFR",
+        page=3,
+    )
     assert json.loads(res[0].text) == expected
 
 
@@ -421,6 +475,8 @@ async def test_dispatch_cnki_search_with_abstracts() -> None:
         query="汉字教学",
         mode="basic",
         author="",
+        first_author="",
+        corresponding_author="",
         organization="",
         keyword="",
         source="教育研究",
@@ -428,8 +484,13 @@ async def test_dispatch_cnki_search_with_abstracts() -> None:
         year_from=None,
         year_to=None,
         fund="",
+        classification="",
+        min_citations=None,
         field="SU",
         max_results=10,
+        source_categories=None,
+        sort_by="",
+        page=1,
     )
     assert json.loads(res[0].text) == expected
 

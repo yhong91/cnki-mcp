@@ -23,15 +23,20 @@ from .papers_parser import (
     CNKI_EXPORT_API_URL,
     CNKI_PRO_SEARCH_URL,
     CNKI_SIMPLE_SEARCH_URL,
+    SORT_BY_CODES,
+    SOURCE_CATEGORY_CODES,
     VALID_CITATION_TABS,
     _extract_article_row,
     _normalize_source_name,
+    normalize_sort_by,
+    normalize_source_categories,
     parse_article_detail,
     parse_citation_api_response,
     parse_domains,
     parse_endnote_refer,
     parse_get_export_response,
     parse_group_html,
+    parse_search_pagination,
     parse_search_results,
     parse_similar_articles,
 )
@@ -48,17 +53,22 @@ __all__ = [
     "CNKI_EXPORT_API_URL",
     "CNKI_PRO_SEARCH_URL",
     "CNKI_SIMPLE_SEARCH_URL",
+    "SORT_BY_CODES",
+    "SOURCE_CATEGORY_CODES",
     "VALID_CITATION_TABS",
     "download_article_pdf",
     "export_citations",
     "get_article_citations",
     "get_article_detail",
+    "normalize_sort_by",
+    "normalize_source_categories",
     "parse_article_detail",
     "parse_citation_api_response",
     "parse_domains",
     "parse_endnote_refer",
     "parse_get_export_response",
     "parse_group_html",
+    "parse_search_pagination",
     "parse_search_results",
     "parse_similar_articles",
     "search_papers",
@@ -141,14 +151,225 @@ async def _trigger_sidebar_groups(page: Page) -> None:
         pass
 
 
+async def _ensure_sidebar_group_open(page: Page, group_id: str) -> None:
+    """确保指定侧边栏分组（如 `LYBSM`）处于展开可见状态，避免重复点击导致折叠。"""
+    try:
+        dd = page.locator(f"dl[groupid='{group_id}'] dd").first
+        if await dd.count() > 0 and await dd.is_visible(timeout=1_000):
+            return
+    except Exception:
+        pass
+    try:
+        dt = page.locator(f"dl[groupid='{group_id}'] dt.tit").first
+        if await dt.count() > 0:
+            await dt.click(timeout=3_000)
+            await page.wait_for_timeout(1_200)
+    except Exception:
+        logger.debug("Sidebar group %r could not be expanded", group_id)
+
+
+async def _apply_source_categories(
+    browser: CNKIBrowser,
+    page: Page,
+    categories: list[tuple[str, str]],
+) -> list[str]:
+    """在检索结果侧边栏 `来源类别 (LYBSM)` 中勾选目标类别，返回实际生效的类别列表。"""
+    if not categories:
+        return []
+
+    applied: list[str] = []
+    for label, code in categories:
+        await _ensure_sidebar_group_open(page, "LYBSM")
+        selectors: list[str] = []
+        if code:
+            selectors.append(f"dl[groupid='LYBSM'] input[value='{code}']")
+        selectors.extend(
+            [
+                f"dl[groupid='LYBSM'] input[text='{label}']",
+                f"dl[groupid='LYBSM'] input[title*='{label}']",
+            ]
+        )
+
+        clicked = False
+        for sel in selectors:
+            try:
+                loc = page.locator(sel).first
+                if await loc.count() <= 0:
+                    continue
+                if await loc.is_visible(timeout=1_500):
+                    await loc.click(timeout=3_000)
+                else:
+                    await loc.click(force=True, timeout=3_000)
+                await _wait_for_search_results(browser, page)
+                applied.append(label)
+                clicked = True
+                break
+            except CaptchaRequiredError:
+                raise
+            except Exception:
+                continue
+
+        if not clicked:
+            logger.debug("Source category %r (%s) not available in sidebar", label, code)
+
+    return applied
+
+
+async def _apply_sort_by(
+    browser: CNKIBrowser,
+    page: Page,
+    sort_code: str,
+) -> str:
+    """点击知网检索结果排序栏（`#orderList li#<CODE>`），返回实际生效的排序代码。"""
+    if not sort_code:
+        return ""
+
+    loc = page.locator(f"#orderList li#{sort_code}, li#{sort_code}").first
+    try:
+        if await loc.count() <= 0:
+            logger.debug("Sort option %r not found in result page", sort_code)
+            return ""
+        classes = (await loc.get_attribute("class") or "").split()
+        # 若该排序项已处于当前激活态（cur），直接返回以避免重复点击切换为升序
+        if "cur" in classes:
+            return sort_code
+        if await loc.is_visible(timeout=1_500):
+            await loc.click(timeout=3_000)
+        else:
+            await loc.click(force=True, timeout=3_000)
+        await _wait_for_search_results(browser, page)
+        return sort_code
+    except CaptchaRequiredError:
+        raise
+    except Exception:
+        logger.debug("Failed to apply sort option %r", sort_code)
+        return ""
+
+
+async def _navigate_to_page(
+    browser: CNKIBrowser,
+    page: Page,
+    target_page: int,
+) -> int:
+    """从当前结果页跳转到指定页码（`target_page >= 1`），返回实际到达的页码。"""
+    if target_page <= 1:
+        return 1
+
+    max_hops = min(target_page + 2, 50)
+    current_page = 1
+    for _ in range(max_hops):
+        pagination = parse_search_pagination(await page.content())
+        current_page = pagination.get("current_page") or current_page
+        page_count = pagination.get("page_count")
+        if page_count is not None and target_page > page_count:
+            return current_page
+        if current_page == target_page:
+            return current_page
+
+        # 优先点击目标页码直达链接
+        direct = page.locator(
+            f".pages a[data-curpage='{target_page}'], a[data-curpage='{target_page}']"
+        ).first
+        try:
+            if await direct.count() > 0 and await direct.is_visible(timeout=1_500):
+                await direct.click(timeout=3_000)
+                await _wait_for_search_results(browser, page)
+                continue
+        except CaptchaRequiredError:
+            raise
+        except Exception:
+            pass
+
+        # 若目标页码未在当前页码栏展开，先跳到最接近目标方向的可见页码
+        step_page: int | None = None
+        try:
+            visible_pages = await page.evaluate(
+                """() => Array.from(document.querySelectorAll('.pages a[data-curpage], a[data-curpage]'))
+                    .map(a => parseInt(a.getAttribute('data-curpage') || '', 10))
+                    .filter(n => Number.isFinite(n) && n > 0)"""
+            )
+            if isinstance(visible_pages, list):
+                if target_page > current_page:
+                    candidates = [p for p in visible_pages if current_page < p <= target_page]
+                    step_page = max(candidates) if candidates else None
+                else:
+                    candidates = [p for p in visible_pages if target_page <= p < current_page]
+                    step_page = min(candidates) if candidates else None
+        except Exception:
+            step_page = None
+
+        if step_page is not None:
+            try:
+                step_loc = page.locator(
+                    f".pages a[data-curpage='{step_page}'], a[data-curpage='{step_page}']"
+                ).first
+                if await step_loc.count() > 0 and await step_loc.is_visible(timeout=1_500):
+                    await step_loc.click(timeout=3_000)
+                    await _wait_for_search_results(browser, page)
+                    continue
+            except CaptchaRequiredError:
+                raise
+            except Exception:
+                pass
+
+        if target_page > current_page:
+            next_btn = page.locator("#PageNext, a:has-text('下一页')").first
+            try:
+                if not await next_btn.is_visible(timeout=1_500):
+                    break
+                btn_class = (await next_btn.get_attribute("class") or "").lower()
+                parent_class = (await next_btn.locator("..").get_attribute("class") or "").lower()
+                if "disabled" in btn_class or "disabled" in parent_class:
+                    break
+                await next_btn.click(timeout=3_000)
+                await _wait_for_search_results(browser, page)
+                current_page += 1
+                continue
+            except CaptchaRequiredError:
+                raise
+            except Exception:
+                break
+        break
+
+    final_pagination = parse_search_pagination(await page.content())
+    return final_pagination.get("current_page") or current_page
+
+
 async def _paginate_results(
     browser: CNKIBrowser,
     page: Page,
     max_results: int,
     exact_source: str | None = None,
-) -> str:
-    """收集当前页及后续翻页 HTML，直到满足 `max_results` 或无下一页。"""
-    html_parts = [await page.content()]
+    start_page: int = 1,
+) -> tuple[str, dict[str, int | None], bool]:
+    """从 `start_page` 起收集当前页及后续翻页 HTML，返回 `(merged_html, pagination, truncated)`。"""
+    initial_html = await page.content()
+    initial_pagination = parse_search_pagination(initial_html)
+
+    if start_page > 1:
+        page_count = initial_pagination.get("page_count")
+        if page_count is not None and start_page > page_count:
+            return (
+                "",
+                {
+                    "total_hits": initial_pagination.get("total_hits"),
+                    "current_page": start_page,
+                    "page_count": page_count,
+                },
+                False,
+            )
+        await _navigate_to_page(browser, page, start_page)
+        first_html = await page.content()
+        pagination = parse_search_pagination(first_html)
+        if pagination.get("total_hits") is None:
+            pagination["total_hits"] = initial_pagination.get("total_hits")
+        if pagination.get("page_count") is None:
+            pagination["page_count"] = initial_pagination.get("page_count")
+    else:
+        first_html = initial_html
+        pagination = initial_pagination
+
+    html_parts = [first_html]
     pages_fetched = 1
     base_pages = max(1, (max_results + 19) // 20)
     max_pages = min(8, base_pages + (2 if exact_source else 0))
@@ -177,7 +398,29 @@ async def _paginate_results(
         except Exception:
             break
 
-    return _merge_result_html(html_parts)
+    merged_html = _merge_result_html(html_parts)
+    final_items = parse_search_results(merged_html, exact_source=exact_source)
+
+    truncated = False
+    if len(final_items) < max_results and pages_fetched >= max_pages:
+        last_page = (pagination.get("current_page") or start_page) + pages_fetched - 1
+        page_count = pagination.get("page_count")
+        if page_count is not None and last_page < page_count:
+            truncated = True
+        else:
+            next_btn = page.locator("#PageNext, a:has-text('下一页')").first
+            try:
+                if await next_btn.is_visible(timeout=1_000):
+                    btn_class = (await next_btn.get_attribute("class") or "").lower()
+                    parent_class = (
+                        await next_btn.locator("..").get_attribute("class") or ""
+                    ).lower()
+                    if "disabled" not in btn_class and "disabled" not in parent_class:
+                        truncated = True
+            except Exception:
+                pass
+
+    return merged_html, pagination, truncated
 
 
 async def _select_simple_field(page: Page, field_code: str) -> None:
@@ -291,11 +534,14 @@ async def _execute_professional_search(
     expression: str,
     max_results: int = 20,
     exact_source: str | None = None,
-) -> tuple[str, list[dict]]:
-    """在独立 Page 会话中执行专业检索，捕获侧边栏分组并处理翻页。"""
+    source_categories: list[tuple[str, str]] | None = None,
+    sort_by: str = "",
+    page: int = 1,
+) -> tuple[str, list[dict], list[str], str, dict[str, int | None], bool]:
+    """在独立 Page 会话中执行专业检索，捕获侧边栏分组并处理来源类别筛选、排序与翻页。"""
     sidebar_fragments: list[str] = []
 
-    async with browser.page_session() as page:
+    async with browser.page_session() as browser_page:
 
         async def on_response(response: Any) -> None:
             if "group/result" in response.url:
@@ -304,10 +550,10 @@ async def _execute_professional_search(
                 except Exception:
                     pass
 
-        page.on("response", on_response)
+        browser_page.on("response", on_response)
         try:
             await browser.navigate(
-                page,
+                browser_page,
                 CNKI_PRO_SEARCH_URL,
                 wait_selectors=[
                     "textarea.textarea-major",
@@ -315,18 +561,29 @@ async def _execute_professional_search(
                     "input.btn-search",
                 ],
             )
-            await _fill_professional_expression(page, expression)
-            await _submit_search(page)
-            await _wait_for_search_results(browser, page)
-            await _trigger_sidebar_groups(page)
+            await _fill_professional_expression(browser_page, expression)
+            await _submit_search(browser_page)
+            await _wait_for_search_results(browser, browser_page)
+            await _trigger_sidebar_groups(browser_page)
 
-            merged_html = await _paginate_results(
-                browser, page, max_results=max_results, exact_source=exact_source
+            applied_categories = (
+                await _apply_source_categories(browser, browser_page, source_categories)
+                if source_categories
+                else []
+            )
+            applied_sort = await _apply_sort_by(browser, browser_page, sort_by) if sort_by else ""
+
+            merged_html, pagination, truncated = await _paginate_results(
+                browser,
+                browser_page,
+                max_results=max_results,
+                exact_source=exact_source,
+                start_page=page,
             )
             sidebar = _merge_sidebar_groups(sidebar_fragments)
-            return merged_html, sidebar
+            return merged_html, sidebar, applied_categories, applied_sort, pagination, truncated
         finally:
-            page.remove_listener("response", on_response)
+            browser_page.remove_listener("response", on_response)
 
 
 async def _execute_simple_search(
@@ -334,11 +591,14 @@ async def _execute_simple_search(
     query: str,
     field: str = "SU",
     max_results: int = 20,
-) -> tuple[str, list[dict]]:
-    """在独立 Page 会话中执行一框式检索，捕获侧边栏分组并处理翻页。"""
+    source_categories: list[tuple[str, str]] | None = None,
+    sort_by: str = "",
+    page: int = 1,
+) -> tuple[str, list[dict], list[str], str, dict[str, int | None], bool]:
+    """在独立 Page 会话中执行一框式检索，捕获侧边栏分组并处理来源类别筛选、排序与翻页。"""
     sidebar_fragments: list[str] = []
 
-    async with browser.page_session() as page:
+    async with browser.page_session() as browser_page:
 
         async def on_response(response: Any) -> None:
             if "group/result" in response.url:
@@ -347,24 +607,36 @@ async def _execute_simple_search(
                 except Exception:
                     pass
 
-        page.on("response", on_response)
+        browser_page.on("response", on_response)
         try:
             await browser.navigate(
-                page,
+                browser_page,
                 CNKI_SIMPLE_SEARCH_URL,
                 wait_selectors=["input.search-input", "#txt_SearchText", "#txt_search"],
             )
-            await _select_simple_field(page, field)
-            await _fill_simple_input(page, query)
-            await _submit_search(page)
-            await _wait_for_search_results(browser, page)
-            await _trigger_sidebar_groups(page)
+            await _select_simple_field(browser_page, field)
+            await _fill_simple_input(browser_page, query)
+            await _submit_search(browser_page)
+            await _wait_for_search_results(browser, browser_page)
+            await _trigger_sidebar_groups(browser_page)
 
-            merged_html = await _paginate_results(browser, page, max_results=max_results)
+            applied_categories = (
+                await _apply_source_categories(browser, browser_page, source_categories)
+                if source_categories
+                else []
+            )
+            applied_sort = await _apply_sort_by(browser, browser_page, sort_by) if sort_by else ""
+
+            merged_html, pagination, truncated = await _paginate_results(
+                browser,
+                browser_page,
+                max_results=max_results,
+                start_page=page,
+            )
             sidebar = _merge_sidebar_groups(sidebar_fragments)
-            return merged_html, sidebar
+            return merged_html, sidebar, applied_categories, applied_sort, pagination, truncated
         finally:
-            page.remove_listener("response", on_response)
+            browser_page.remove_listener("response", on_response)
 
 
 def _deduplicate_citations(items: list[dict]) -> list[dict]:
@@ -508,6 +780,8 @@ async def search_papers(
     browser: CNKIBrowser,
     query: str,
     author: str = "",
+    first_author: str = "",
+    corresponding_author: str = "",
     organization: str = "",
     keyword: str = "",
     source: str = "",
@@ -515,17 +789,42 @@ async def search_papers(
     year_from: int | None = None,
     year_to: int | None = None,
     fund: str = "",
+    classification: str = "",
+    min_citations: int | None = None,
     field: str = "SU",
     max_results: int = 20,
+    source_categories: list[str] | str | None = None,
+    sort_by: str = "",
+    page: int = 1,
 ) -> dict:
     """检索 CNKI 学术论文。
 
     若包含结构化筛选条件、`source` 参数、或 `field == "LY"` 且 `exact_source=True`，
-    自动构建专业检索表达式执行检索，并在要求精确来源时对结果的 `source` 做严格匹配过滤防串刊。
+    自动构建专业检索表达式执行检索，并在要求精确来源时对结果的 `source` 做严格匹配过滤防串刊；
+    支持通过 `source_categories` 按侧边栏“来源类别”（如北大核心、CSSCI、CSCD、SCI、EI、AMI、WJCI）筛选，
+    支持通过 `sort_by`（`FFD`/`PT`/`CF`/`DFR`/`ZH`）排序及 `page` 指定起始页码。
     """
     raw_query = query or ""
     field_upper = (field or "SU").upper()
     limit = max(1, int(max_results if max_results is not None else 20))
+    target_page = max(1, int(page if page is not None else 1))
+    norm_categories = normalize_source_categories(source_categories)
+    try:
+        norm_sort = normalize_sort_by(sort_by)
+    except ValueError as exc:
+        return {
+            "error": "invalid_sort_by",
+            "message": str(exc),
+            "expression": "",
+            "count": 0,
+            "total_results": 0,
+            "total_hits": None,
+            "page": target_page,
+            "page_count": None,
+            "truncated": False,
+            "results": [],
+            "sidebar": [],
+        }
 
     parsed = parse_natural_query(raw_query)
 
@@ -540,10 +839,14 @@ async def search_papers(
     final_title = parsed.get("title", "")
     final_abstract = parsed.get("abstract", "")
     final_fulltext = parsed.get("fulltext", "")
-    final_first_author = parsed.get("first_author", "")
-    final_corr_author = parsed.get("corresponding_author", "")
-    final_clc = parsed.get("classification", "")
-    final_min_citations = parsed.get("min_citations")
+    final_first_author = (first_author or "").strip() or parsed.get("first_author", "")
+    final_corr_author = (corresponding_author or "").strip() or parsed.get(
+        "corresponding_author", ""
+    )
+    final_clc = (classification or "").strip() or parsed.get("classification", "")
+    final_min_citations = (
+        min_citations if min_citations is not None else parsed.get("min_citations")
+    )
     final_query = parsed.get("query", "")
 
     # 确定是否需要对返回结果做精确刊名过滤
@@ -600,14 +903,28 @@ async def search_papers(
                 "expression": "",
                 "count": 0,
                 "total_results": 0,
+                "total_hits": None,
+                "page": target_page,
+                "page_count": None,
+                "truncated": False,
                 "results": [],
                 "sidebar": [],
             }
-        html, sidebar = await _execute_professional_search(
+        (
+            html,
+            sidebar,
+            applied_categories,
+            applied_sort,
+            pagination,
+            truncated,
+        ) = await _execute_professional_search(
             browser,
             expression=expression,
             max_results=limit,
             exact_source=target_exact_source,
+            source_categories=norm_categories,
+            sort_by=norm_sort,
+            page=target_page,
         )
     else:
         search_term = final_query or raw_query.strip()
@@ -617,14 +934,28 @@ async def search_papers(
                 "expression": "",
                 "count": 0,
                 "total_results": 0,
+                "total_hits": None,
+                "page": target_page,
+                "page_count": None,
+                "truncated": False,
                 "results": [],
                 "sidebar": [],
             }
-        html, sidebar = await _execute_simple_search(
+        (
+            html,
+            sidebar,
+            applied_categories,
+            applied_sort,
+            pagination,
+            truncated,
+        ) = await _execute_simple_search(
             browser,
             query=search_term,
             field=field_upper,
             max_results=limit,
+            source_categories=norm_categories,
+            sort_by=norm_sort,
+            page=target_page,
         )
         expression = f"一框式检索 [{field_upper}]: {search_term}"
 
@@ -634,11 +965,19 @@ async def search_papers(
         "expression": expression,
         "count": len(results),
         "total_results": len(results),
+        "total_hits": pagination.get("total_hits"),
+        "page": pagination.get("current_page") or target_page,
+        "page_count": pagination.get("page_count"),
+        "truncated": truncated,
         "results": results,
         "sidebar": sidebar,
     }
     if target_exact_source:
         response["exact_source"] = target_exact_source
+    if norm_categories:
+        response["source_categories"] = applied_categories
+    if applied_sort:
+        response["sort_by"] = applied_sort
     return response
 
 
@@ -646,30 +985,79 @@ async def search_professional(
     browser: CNKIBrowser,
     expression: str,
     max_results: int = 20,
+    source_categories: list[str] | str | None = None,
+    sort_by: str = "",
+    page: int = 1,
 ) -> dict:
     """使用原始 CNKI 专业检索表达式检索文献。"""
     expr = (expression or "").strip()
+    target_page = max(1, int(page if page is not None else 1))
     if not expr:
         return {
             "error": "expression is required",
             "expression": "",
             "count": 0,
             "total_results": 0,
+            "total_hits": None,
+            "page": target_page,
+            "page_count": None,
+            "truncated": False,
             "results": [],
             "sidebar": [],
         }
 
     limit = max(1, int(max_results if max_results is not None else 20))
-    html, sidebar = await _execute_professional_search(browser, expr, max_results=limit)
+    norm_categories = normalize_source_categories(source_categories)
+    try:
+        norm_sort = normalize_sort_by(sort_by)
+    except ValueError as exc:
+        return {
+            "error": "invalid_sort_by",
+            "message": str(exc),
+            "expression": expr,
+            "count": 0,
+            "total_results": 0,
+            "total_hits": None,
+            "page": target_page,
+            "page_count": None,
+            "truncated": False,
+            "results": [],
+            "sidebar": [],
+        }
+
+    (
+        html,
+        sidebar,
+        applied_categories,
+        applied_sort,
+        pagination,
+        truncated,
+    ) = await _execute_professional_search(
+        browser,
+        expr,
+        max_results=limit,
+        source_categories=norm_categories,
+        sort_by=norm_sort,
+        page=target_page,
+    )
     results = parse_search_results(html)[:limit]
 
-    return {
+    response: dict[str, Any] = {
         "expression": expr,
         "count": len(results),
         "total_results": len(results),
+        "total_hits": pagination.get("total_hits"),
+        "page": pagination.get("current_page") or target_page,
+        "page_count": pagination.get("page_count"),
+        "truncated": truncated,
         "results": results,
         "sidebar": sidebar,
     }
+    if norm_categories:
+        response["source_categories"] = applied_categories
+    if applied_sort:
+        response["sort_by"] = applied_sort
+    return response
 
 
 def _norm_title_for_match(title: str | None) -> str:
@@ -908,6 +1296,8 @@ async def search_papers_with_abstracts(
     """检索论文并批量补充摘要、关键词与国标引文（`mode='basic'` 走 `GetExport` 批量极速通道，`mode='full'` 含引文网络）。"""
     allowed_keys = {
         "author",
+        "first_author",
+        "corresponding_author",
         "organization",
         "keyword",
         "source",
@@ -915,8 +1305,13 @@ async def search_papers_with_abstracts(
         "year_from",
         "year_to",
         "fund",
+        "classification",
+        "min_citations",
         "field",
         "max_results",
+        "source_categories",
+        "sort_by",
+        "page",
     }
     filtered_kwargs = {
         k: v for k, v in search_kwargs.items() if k in allowed_keys and v is not None

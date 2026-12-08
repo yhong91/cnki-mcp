@@ -17,13 +17,18 @@ __all__ = [
     "CNKI_EXPORT_API_URL",
     "CNKI_PRO_SEARCH_URL",
     "CNKI_SIMPLE_SEARCH_URL",
+    "SORT_BY_CODES",
+    "SOURCE_CATEGORY_CODES",
     "VALID_CITATION_TABS",
+    "normalize_sort_by",
+    "normalize_source_categories",
     "parse_article_detail",
     "parse_citation_api_response",
     "parse_domains",
     "parse_endnote_refer",
     "parse_get_export_response",
     "parse_group_html",
+    "parse_search_pagination",
     "parse_search_results",
     "parse_similar_articles",
 ]
@@ -54,6 +59,158 @@ VALID_CITATION_TABS = (
     "secondreferences",
     "secondcitations",
 )
+
+SOURCE_CATEGORY_CODES: dict[str, str] = {
+    "北大核心": "P01",
+    "CSSCI": "P0209",
+    "AMI": "P13",
+    "CSCD": "P0210",
+    "WJCI": "P12",
+    "EI": "P0202",
+    "SCI": "P0201",
+}
+
+_SOURCE_CATEGORY_ALIASES: dict[str, str] = {
+    "北大核心": "北大核心",
+    "中文核心": "北大核心",
+    "核心": "北大核心",
+    "hx": "北大核心",
+    "pku": "北大核心",
+    "pkucore": "北大核心",
+    "p01": "北大核心",
+    "cssci": "CSSCI",
+    "南大核心": "CSSCI",
+    "p0209": "CSSCI",
+    "cscd": "CSCD",
+    "p0210": "CSCD",
+    "sci": "SCI",
+    "p0201": "SCI",
+    "ei": "EI",
+    "p0202": "EI",
+    "ami": "AMI",
+    "p13": "AMI",
+    "wjci": "WJCI",
+    "p12": "WJCI",
+}
+
+
+def normalize_source_categories(
+    categories: list[str] | tuple[str, ...] | str | None,
+) -> list[tuple[str, str]]:
+    """规范化来源类别参数为 `[(标准名称, LYBSM 编码), ...]`，自动去重并保留顺序。"""
+    if not categories:
+        return []
+    raw_items = re.split(r"[,，;；]+", categories) if isinstance(categories, str) else categories
+    normalized: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        token = str(item or "").strip()
+        if not token:
+            continue
+        canonical = _SOURCE_CATEGORY_ALIASES.get(token.lower()) or _SOURCE_CATEGORY_ALIASES.get(
+            token
+        )
+        if canonical:
+            code = SOURCE_CATEGORY_CODES[canonical]
+            if canonical not in seen:
+                seen.add(canonical)
+                normalized.append((canonical, code))
+        elif token not in seen:
+            seen.add(token)
+            normalized.append((token, ""))
+    return normalized
+
+
+SORT_BY_CODES: dict[str, str] = {
+    "FFD": "相关度",
+    "PT": "发表时间",
+    "CF": "被引",
+    "DFR": "下载",
+    "ZH": "综合",
+}
+
+_SORT_BY_ALIASES: dict[str, str] = {
+    "ffd": "FFD",
+    "relevance": "FFD",
+    "相关度": "FFD",
+    "pt": "PT",
+    "date": "PT",
+    "time": "PT",
+    "发表时间": "PT",
+    "时间": "PT",
+    "cf": "CF",
+    "citations": "CF",
+    "cited": "CF",
+    "被引": "CF",
+    "被引频次": "CF",
+    "dfr": "DFR",
+    "downloads": "DFR",
+    "下载": "DFR",
+    "下载频次": "DFR",
+    "zh": "ZH",
+    "comprehensive": "ZH",
+    "综合": "ZH",
+}
+
+
+def normalize_sort_by(sort_by: str | None) -> str:
+    """将排序参数规范化为知网排序栏 ID（`FFD`/`PT`/`CF`/`DFR`/`ZH`）；空值返回 `""`。"""
+    raw = (sort_by or "").strip()
+    if not raw:
+        return ""
+    canonical = _SORT_BY_ALIASES.get(raw.lower()) or _SORT_BY_ALIASES.get(raw)
+    if canonical:
+        return canonical
+    valid = ", ".join(SORT_BY_CODES.keys())
+    raise ValueError(f"不支持的排序方式 {raw!r}，可选值：{valid}")
+
+
+def _parse_cnki_count_text(text: str) -> int | None:
+    """将知网计数文本（如 `122,483` 或 `1.41万`）解析为整数。"""
+    cleaned = text.replace(",", "").replace("，", "").strip()
+    if not cleaned:
+        return None
+    wan_match = re.search(r"(\d+(?:\.\d+)?)\s*万", cleaned)
+    if wan_match:
+        return round(float(wan_match.group(1)) * 10_000)
+    int_match = re.search(r"\d+", cleaned)
+    if int_match:
+        return int(int_match.group(0))
+    return None
+
+
+def parse_search_pagination(html: str) -> dict[str, int | None]:
+    """解析 CNKI 检索结果页的总命中数（`.pagerTitleCell`）与当前页/总页数（`.countPageMark`）。"""
+    result: dict[str, int | None] = {
+        "total_hits": None,
+        "current_page": None,
+        "page_count": None,
+    }
+    if not html or not html.strip():
+        return result
+
+    soup = BeautifulSoup(html, "lxml")
+
+    pager_cell = soup.select_one(".pagerTitleCell")
+    if pager_cell:
+        em = pager_cell.select_one("em")
+        raw_hits = _clean(em.get_text(" ", strip=True)) if em else _clean(pager_cell.get_text(" "))
+        result["total_hits"] = _parse_cnki_count_text(raw_hits)
+
+    page_mark = soup.select_one(".countPageMark")
+    if page_mark:
+        mark_text = _clean(page_mark.get_text(" ", strip=True))
+        mark_match = re.search(r"(\d+)\s*/\s*(\d+)", mark_text)
+        if mark_match:
+            result["current_page"] = int(mark_match.group(1))
+            result["page_count"] = int(mark_match.group(2))
+        if result["page_count"] is None:
+            data_num = (page_mark.get("data-pagenum") or "").strip()
+            if data_num.isdigit():
+                result["page_count"] = int(data_num)
+
+    return result
+
 
 _BADGE_RE = re.compile(r"网络首发|免费|增强出版|优先出版|附视频")
 

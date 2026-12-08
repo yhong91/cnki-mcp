@@ -27,11 +27,11 @@
 
 | 工具名 | 说明 |
 | --- | --- |
-| `cnki_search` | 学术文献检索（支持自然语言与结构化筛选、`source` + `exact_source` 精确文献来源过滤，返回每条文献的 `export_id`） |
-| `cnki_professional_search` | 使用知网专业检索语法表达式检索文献（年份使用无引号数值，如 `YE BETWEEN (2020, 2025)`） |
+| `cnki_search` | 学术文献检索（支持自然语言与结构化筛选：`author`、`first_author`、`corresponding_author`、`organization`、`keyword`、`source` + `exact_source` 精确刊名、`fund`、`classification` 中图分类号、`min_citations` 最低被引，以及侧边栏 `source_categories` 来源类别、排序 `sort_by`、显式翻页 `page` 与完整分页元数据 `total_hits`/`page_count`/`truncated` 和 `export_id`） |
+| `cnki_professional_search` | 使用知网专业检索语法表达式检索文献（年份使用无引号数值，如 `YE BETWEEN (2020, 2025)`），同样支持 `source_categories`、`sort_by`、`page` 及分页元数据返回 |
 | `cnki_syntax_guide` | 查看知网专业检索字段代码与布尔语法参考（纯本地返回，无需启动浏览器） |
 | `cnki_get_article` | 获取单篇文献详情（含不过期知网永久链接 `permanent_url`、卷期页码、`GB/T 7714` 国标引文，以及博硕士学位论文的导师 `advisor`、学位、授予学校与学科专业 `major` 等字段；可选同页提取引文） |
-| `cnki_search_with_abstracts` | 批量检索并补全文献摘要与关键词（`mode="basic"` 通过知网 `GetExport` 批量导出接口秒级补全完整摘要、关键词与 `GB/T 7714` 引文；`mode="full"` 进一步提取引文网络） |
+| `cnki_search_with_abstracts` | 批量检索并补全文献摘要与关键词（支持与 `cnki_search` 相同的全部筛选、来源类别、排序与分页参数；`mode="basic"` 通过知网 `GetExport` 批量导出接口秒级补全完整摘要、关键词与 `GB/T 7714` 引文；`mode="full"` 进一步提取引文网络） |
 | `cnki_export_citations` | 批量导出 `GB/T 7714` 国标参考文献文本、EndNote 题录及结构化文献元数据（支持直接传入 `export_ids` 或详情页 `urls`） |
 | `cnki_get_citations` | 获取论文参考文献、引证文献、共引文献网络及统计计数 |
 | `cnki_download` | 下载论文全文 PDF（校园网内静默直通，校外未登录时桌面端自动唤起高校 CARSI 登录并续传） |
